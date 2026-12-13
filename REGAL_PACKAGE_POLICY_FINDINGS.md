@@ -1,5 +1,7 @@
 # Regal package-policy findings
 
+> August 2026, original Palma firmware. This describes the observed SystemUI list, not permission to change hidden policy. See the [UI route](REGAL_USERSPACE_PATH.md) and [later trials](docs/FIELD_NOTES.md).
+
 ## Confirmed behavior
 
 | App | Package | App class | Live BOOX modes | Preflight selection |
@@ -42,8 +44,7 @@ No ordinary Android SettingsProvider value changed during the bounded Speed/Rega
 - **High confidence:** Settings and Launcher expose different live mode lists.
 - **High confidence:** Settings reaches the reduced system-app list; its live hierarchy exactly matches that branch.
 - **Unknown:** whether BOOX cloud optimization supplied the current Launcher allow-list/profile or it came from firmware defaults.
-- **Unknown:** whether ordinary app UID access to the read-only hidden query survives Android 11 hidden-API enforcement; the new runtime inventory records this without changing policy.
 
-Runtime result: `isServiceReady=true`; `allowUseRegalMode()` returned `false` for all three queried packages; `getAllowUseRegalModePkgSet()` was hidden as `NoSuchMethodException`. This is consistent with the helper being separate from the SystemUI list formula and confirms it must not be used as the app's “Regal visible” test.
+Ordinary app runtime result: `isServiceReady=true`; `allowUseRegalMode()` returned `false` for all three queried packages; `getAllowUseRegalModePkgSet()` was hidden as `NoSuchMethodException`. This is consistent with the helper being separate from the SystemUI list formula and confirms it must not be used as the app's “Regal visible” test.
 
 No profile was added, removed, or modified during this analysis.

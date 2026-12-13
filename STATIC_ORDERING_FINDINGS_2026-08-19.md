@@ -25,7 +25,7 @@ solid-white draw
   → quiet white hold
 ```
 
-The smoke result on serial `6B378EF8` was:
+The separate 0.3.1 device smoke result was:
 
 - global Binder return: 2 ms;
 - SDM global event before wait: waveform `2`, update mode `1`, `Rect[0 0 1648 824]`, flags `0x1000`;
@@ -46,12 +46,9 @@ This confirms the new ordering avoids the obvious pre-submission race. It does n
 - Run 12 did not meaningfully clear the seeded checker ghost despite its logged full-panel SDM rectangle and the wait beginning after SDM submission. The unresolved failure is therefore below SurfaceFlinger rectangle selection or is waveform/temperature effectiveness rather than dirty-region selection.
 - Run 13 cleared most of the app region but left about three stable horizontal bands. More aggressive real-wait variants progressively worsened.
 - Ioctl `0x7010` is not a sufficient physical pigment-completion fence for HWC-originated framebuffer transitions on this firmware.
-- The opening and final 16-band × 220 ms controls both cleared the app-owned region, confirming stable conditions and preserving that scrub as the proven workaround.
-- Full joined results are in `outputs/camera-comprehensive-camera-20260819-185116/camera-review/MERGED_CAMERA_AND_LOG_EVIDENCE.md`.
+- The opening and final 16-band × 220 ms controls both cleared the app-owned region, providing controls at both ends of the recording.
+- The [filmed run 12](CAMERA_VALIDATION_FINDINGS_2026-08-19.md) returned in 3 ms. It is distinct from the 6 ms smoke check.
 
 ## Evidence artifacts
 
-- Static decompilation: `work/ghidra-output/libsurfaceflinger.so-epd-decompile.txt`
-- Framework bytecode: `work/palma-framework/smali2/android/onyx/ViewUpdateHelper.smali`
-- Ordered smoke JSON: `outputs/validation-global-ordering-v031/001-global-ordering-smoke.json`
-- Ordered filtered log: `outputs/validation-global-ordering-v031/001-global-ordering-smoke-filtered.txt`
+Private references for 2026-08-19: SurfaceFlinger EPD decompilation, framework `ViewUpdateHelper.smali`, `validation-global-ordering-v031` smoke 001 JSON and filtered log, and the 33-run joined camera review. See [evidence handling](AGENTS.md#evidence-and-privacy).

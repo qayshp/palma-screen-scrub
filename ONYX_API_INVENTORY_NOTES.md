@@ -1,6 +1,44 @@
 # ONYX API inventory notes
 
-Verified locally against the cached public `com.onyx.android.sdk:onyxsdk-device:1.3.5` AAR and runtime reflection on the connected first-generation Palma.
+> August 2026 snapshot. The [upstream demo at 689ff7f](https://github.com/onyx-intl/OnyxAndroidDemo/tree/689ff7f8c4ea971b1b436e5c967c921dc8596f3a) used `onyxsdk-device:1.3.5` in `app/OnyxAndroidDemo/build.gradle` and `EpdController.repaintEveryThing(UpdateMode.GC)` in `EpdDemoActivity`. This is the historical dependency choice, not a current compatibility guarantee. See [optional build](VALIDATION.md) and [camera evidence](CAMERA_VALIDATION_FINDINGS_2026-08-19.md).
+
+The inventory below the build instructions used the cached public `com.onyx.android.sdk:onyxsdk-device:1.3.5` AAR and runtime reflection on the original first-generation Palma.
+
+## Offline build with a local AAR
+
+Optional fallback tested 2026-12-13 at `f8e308b` when the SDK was absent from Gradle's cache. Build the [normal variant](VALIDATION.md) first to cache the other dependencies. Obtain a trusted, authorized copy of `onyxsdk-device-1.3.5.aar` privately. The archive used here had SHA-256 `6E57DAB76F679512329F9DBB0985BBA406418F18D272AD00D1CFAC98E6BBE0F4`. This identifies the comparison file, not independent vendor authentication. Do not commit it.
+
+Set `PALMA_SDK_DIR` to the absolute directory containing the AAR. Create a local `outputs/` directory if absent. Save this Groovy init script as `outputs/boox-local.gradle` there, outside tracked source. Review it before running. It restricts the override to the SDK module. A flat directory alone made Gradle look for a JAR. The explicit artifact type selects the AAR.
+
+```groovy
+settingsEvaluated { settings ->
+    def localSdk = System.getenv("PALMA_SDK_DIR")
+    if (!localSdk) throw new GradleException("Set PALMA_SDK_DIR to the verified AAR directory")
+    settings.dependencyResolutionManagement.repositories.exclusiveContent {
+        forRepository { settings.dependencyResolutionManagement.repositories.flatDir { dirs localSdk } }
+        filter { includeModule("com.onyx.android.sdk", "onyxsdk-device") }
+    }
+}
+gradle.beforeProject { project ->
+    project.configurations.configureEach {
+        dependencies.withType(ExternalModuleDependency).configureEach { dep ->
+            if (dep.group == "com.onyx.android.sdk" && dep.name == "onyxsdk-device") {
+                dep.artifact { type = "aar"; extension = "aar" }
+            }
+        }
+    }
+}
+```
+
+From the repository root in PowerShell:
+
+```powershell
+.\gradlew.bat --offline --no-daemon --console=plain -I outputs/boox-local.gradle assembleDebug -PincludeBooxSdk=true
+```
+
+On Unix substitute `sh ./gradlew` for `.\gradlew.bat`. This tests the local binary only. A flat directory provides no Maven dependency metadata. Do not assume equivalent resolution for another version. Omit both the init script and SDK property to return to the normal build. Check the new APK before use.
+
+## SDK comparison on August 18
 
 The official Maven metadata was also checked on 2026-08-18. Patch releases `1.3.5.1` and `1.3.5.2` exist, but
 public-signature and bytecode comparison found no refresh, repaint, or wait-path changes. `1.3.5.2` still exposes
@@ -60,12 +98,12 @@ The installed BOOX-enabled build now has a read-only firmware-mapping inventory.
   produces `NoSuchFieldException`.
 - SDK 1.3.5 still resolves the hidden firmware targets `View.refreshScreen(int)` and
   `View.refreshScreen(int, int, int, int, int)` correctly.
-- Because its expected constants are absent, the SDK's private translator maps every `UpdateMode`, including `GC`,
+- Because its expected constants are hidden from reflection, the SDK's private translator maps every `UpdateMode`, including `GC`,
   to native integer `0`.
 - The firmware's read-only getters report view default `5`, global default `5`, and first-draw mode `98`.
 
-The inventory itself issues no refresh and changes no update policy or hardware setting. Its captured output is in
-`../firmware-mapping-inventory-2026-08-18-final.txt`.
+The inventory itself issues no refresh and changes no update policy or hardware setting. For the private
+August 18 firmware mapping inventory see [evidence access](AGENTS.md#evidence-and-privacy).
 
 ## Native mapping experiment — 2026-08-18
 
@@ -104,7 +142,7 @@ full refresh.
 
 ## Unattended matrix result — 2026-08-18
 
-The debug-only ADB automation completed 126 valid app runs without a crash, ANR, timeout, or missing end marker.
+The initial ADB automation batch completed 126 valid app runs without a crash, ANR, timeout, or missing end marker.
 Repeated mode tests confirmed that `0x40` adds SurfaceFlinger flag `0x1000`, while `0x20` produces no additional
 difference at the accessible log layer. Public SDK GC refresh routes repeatedly submitted invalid waveform `0`;
 direct `View.refreshScreen(0x02/0x42/0x62)` repeatedly submitted waveform `2`.
@@ -129,4 +167,4 @@ the same mode into a bounding region without checking overlap. This occurs below
 immediate refresh log. Separate `atrace` captures showed that refresh-only queues did not trigger `transferEpdc`
 until activity completion, whereas real black/white framebuffer changes generated one app `transferEpdc` per draw
 at both 31 ms and 219 ms cadence. SDM received those real updates at both speeds, so physically skipped fast bands
-must occur below SDM. See [DEEP_PIPELINE_FINDINGS_2026-08-18.md](DEEP_PIPELINE_FINDINGS_2026-08-18.md).
+are consistent with a loss after submission. The logs cannot identify the downstream mechanism. See [DEEP_PIPELINE_FINDINGS_2026-08-18.md](DEEP_PIPELINE_FINDINGS_2026-08-18.md).

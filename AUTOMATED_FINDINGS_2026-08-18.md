@@ -1,13 +1,15 @@
 # Automated Palma EPD findings — 2026-08-18
 
+> Historical software evidence. The later [global Binder route](DOWNSTREAM_PIPELINE_FINDINGS_2026-08-19.md) bypassed the unavailable SDK wrapper, and [camera runs 12–18](CAMERA_VALIDATION_FINDINGS_2026-08-19.md) showed that returned waits did not prevent residuals. [System UI logs](docs/FIELD_NOTES.md) address the button geometry question separately.
+
 This report separates software evidence from the external-camera evidence needed to establish what the physical E Ink panel did. No VCOM, front-light, firmware, root, system policy, or hardware setting was changed.
 
 ## Scope and validation
 
-- Device: first-generation BOOX Palma, serial `6B378EF8`.
+- Device: first-generation BOOX Palma.
 - Firmware: `2026-06-04_00-21_4.2-rel_0603_095d17272b`; OnyxEpd `TCONB-0xd3989a09-en`.
 - Build: BOOX SDK 1.3.5 debug build assembled and installed successfully.
-- Automated entrypoint: an exported, non-launcher debug alias accepts only a reviewed allowlist of tests, requires `confirmSafe=true`, and refuses release builds.
+- Automated entrypoint: an exported, non-launcher alias dispatches an allowlist of tests only in a debuggable app with `confirmSafe=true`.
 - Runs: 346 accumulated valid unattended app runs, including a new 220-case native-mode, geometry, area/delay, and synthetic-queue matrix.
 - Result: zero app crashes, ANRs, automation timeouts, or incomplete run markers. One earlier region matrix was superseded after correcting its requested coordinates and is excluded from the count.
 - Boundary: logcat proves Java calls and accessible SurfaceFlinger/SDM submissions; it cannot prove that the TCON completed a waveform or that physical ghosting cleared.
@@ -54,7 +56,7 @@ The `0x40` wait bit visibly adds flag `0x1000`. The `0x20` full bit produces no 
 
 The whole-view call logs rectangle `(51,0)-(1597,824)`, not physical display `(0,0)-(1648,824)`. It is therefore a bounded app-view update, not evidence of global physical-panel coverage.
 
-### A true no-view global repaint operation exists but is inaccessible
+### The SDK cannot access the no-view global repaint helper
 
 Firmware bytecode contains `ViewUpdateHelper.repaintEverything(int)`. Unlike the view methods, it sends only a mode to the display service and no rectangle. That makes it the strongest discovered candidate for a privileged global refresh route.
 
@@ -121,12 +123,12 @@ No unattended run controlled panel temperature, ambient temperature, or front-li
 
 The evidence supports two separate problems:
 
-1. **Public API compatibility failure:** current demo dependency `onyxsdk-device:1.3.5` cannot read the hidden firmware constants on this Android build, maps `GC` to zero, and cannot access the global repaint helper.
+1. **Public API compatibility failure:** tested demo dependency `onyxsdk-device:1.3.5` cannot read the hidden firmware constants on this Android build, maps `GC` to zero, and cannot access the global repaint helper.
 2. **Confirmed asynchronous/coalescing mechanisms with a remaining lower boundary:** actual framebuffer transitions clear ghosting, refresh-only requests need not trigger immediate composition, same-mode rectangles can be merged below the public API, and fast real draws still reach SDM individually before visual bands are skipped.
 
 The evidence does not yet locate the physical-coverage failure at a single layer. The remaining candidates are dirty-region selection before SurfaceFlinger, tile/framebuffer deduplication below it, queue superseding, or a TCON update policy that omits tiles whose logical pixels are unchanged.
 
-## Most likely resolutions
+## Proposed resolutions on August 18
 
 1. **BOOX firmware/system fix:** make Full Refresh use a privileged true-global repaint, force every panel tile dirty even when framebuffer values are unchanged, and wait for a real completion marker before returning.
 2. **BOOX SDK fix:** publish a Palma/firmware-compatible SDK that does not discover required native constants through blocked reflection and exposes a supported full-display refresh plus a reliable completion fence.
@@ -134,7 +136,7 @@ The evidence does not yet locate the physical-coverage failure at a single layer
 4. **Potential faster workaround:** camera-test a changed-strip sequence with an empirical 30–50 ms safety pause after submission. The software logs make this promising, but it must not replace the known-good default until external video shows that every physical band clears consistently.
 5. **Waveform-temperature fix:** BOOX should verify temperature compensation and waveform selection for this TCON/firmware. Do not compensate by changing VCOM.
 
-## Still unknown and requiring physical or privileged evidence
+## Open questions as of August 18
 
 - Which rectangle and mode the BOOX system Full Refresh button actually submits.
 - Whether blank tiles are removed before SurfaceFlinger, inside BOOX display services, or below the logged SDM request.
@@ -143,4 +145,4 @@ The evidence does not yet locate the physical-coverage failure at a single layer
 - Whether any privileged driver/TCON marker denotes completed panel drive rather than request acceptance; none was found in unprivileged logcat/atrace.
 - How panel temperature independently changes clearing effectiveness.
 
-The decisive next step is synchronized external-camera testing: preserve a known ghost target, run the known-good seven-second scrub and candidate 30–50 ms safety variants, and retain filtered app/SurfaceFlinger/SDM logs from the same continuous recording.
+The proposed next step was synchronized external-camera testing: preserve a known ghost target, run the known-good seven-second scrub and candidate 30–50 ms safety variants, and retain filtered app/SurfaceFlinger/SDM logs from the same continuous recording.

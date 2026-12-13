@@ -1,5 +1,7 @@
 # Palma downstream E Ink pipeline findings — 2026-08-19
 
+> Historical static and device investigation. [Later camera observations](CAMERA_VALIDATION_FINDINGS_2026-08-19.md) test these predictions. See [system UI comparisons](docs/FIELD_NOTES.md) before generalizing from an app request to the BOOX button.
+
 This report localizes the current first-generation Palma behavior below the public BOOX Java SDK. It is diagnostic reverse engineering, not a recommendation to change VCOM, firmware, SELinux policy, protected device nodes, or TCON settings. No such setting was changed.
 
 ## Executive result
@@ -123,29 +125,20 @@ No protected file, sysfs setting, VCOM value, firmware component, SELinux policy
 ## What this resolves
 
 1. **Where can fast framebuffer updates be lost?** After SDM submission remains possible. The public HWC command provides no physical completion fence, and successive full-screen updates are submitted at display cadence.
-2. **Does a real completion primitive exist?** Yes: global ioctl `0x7010`, reachable through SurfaceFlinger transaction `0xff0017` on this firmware.
+2. **Does a wait request exist?** Yes: global ioctl `0x7010`, reachable through SurfaceFlinger transaction `0xff0017` on this firmware.
 3. **How does `repaintEverything(int)` work?** The real global path is a one-shot special mode through normal SurfaceFlinger composition and HWC, not a SurfaceFlinger direct ioctl.
-4. **Does global GC submit the full physical panel?** Yes: SDM receives `0,0,1648,824`, and the TCON receives `CMD_TCON_GC_FULL_MODE`.
+4. **Does global GC submit the full physical panel?** Yes: SDM receives `0,0,1648,824`, and logs correlate with `CMD_TCON_GC_FULL_MODE`. Neither proves physical drive.
 5. **Is full refresh filtered above SDM?** Not by rectangle selection for the tested global path. If blank physical areas remain ghosted, any filtering is lower or the waveform is ineffective there.
-6. **Can an ordinary app reach hidden capabilities?** The app UID can invoke both real global GC and global completion transactions. A stable production-safe Android binding is not yet established.
+6. **Can an ordinary app reach hidden capabilities?** The app UID can invoke both global GC and global wait transactions. A stable production-safe Android binding is not yet established.
 
-## Most useful next physical test
+## Follow-up completed on August 19
 
-After the morning camera suite, compare these under identical panel state:
+The [ordered comparison](STATIC_ORDERING_FINDINGS_2026-08-19.md) tested the proposed global request with 50 ms settle, the paced control and per-transition waits. The control cleared its area, run 12 left the checker and run 13 missed bands. The driver completion condition remains unknown.
 
-1. Real Binder global `0x62`, 50 ms submission settle, then Binder wait `0xff0017` (automated run 12).
-2. Current 16-band 220 ms black/white scrub.
-3. The implemented scrub that calls global wait `0xff0017` after every black and white framebuffer commit (automated run 13 onward).
+## Engineering summary for this firmware
 
-If (3) eliminates skipped bands at shorter delays, incomplete sequencing is confirmed. If (1) still leaves blank-region ghosts despite the proven full SDM rectangle and TCON GC-full command, BOOX should investigate lower-level unchanged-tile suppression and temperature/LUT selection.
-
-## Bug-report-ready engineering summary
-
-On Palma firmware `2026-06-04_00-21_4.2-rel_0603_095d17272b`, SurfaceFlinger transaction `0xff0023` with `UI_GC_MODE 0x62` survives `HWNormalSchema` arbitration, is committed through the custom HWC EPD command, reaches Qualcomm SDM as waveform 2/full update over physical rectangle `0,0,1648,824` with flag `0x1000`, and is correlated with `CMD_TCON_GC_FULL_MODE`. Nevertheless, physical ghosting in unchanged blank pixels survives, while real black→white framebuffer changes clear those pixels. This localizes the global-refresh defect below SurfaceFlinger's rectangle selection. Separately, ordinary fast scrub frames can reach SDM at display cadence without a surfaced completion fence, making lower-level coalescing/collision/latest-buffer sampling the leading explanation for entirely skipped bands. SurfaceFlinger also exposes global completion transaction `0xff0017`, which calls `/dev/ebc` ioctl `0x7010`, but the public SDK 1.3.5 wait wrapper does not reach it on this firmware because its hidden reflected method is unavailable.
+On Palma firmware `2026-06-04_00-21_4.2-rel_0603_095d17272b`, SurfaceFlinger transaction `0xff0023` with `UI_GC_MODE 0x62` survives `HWNormalSchema` arbitration, is committed through the custom HWC EPD command, reaches Qualcomm SDM as waveform 2/full update over physical rectangle `0,0,1648,824` with flag `0x1000`, and is correlated with `CMD_TCON_GC_FULL_MODE`. Nevertheless, physical ghosting in unchanged blank pixels survives, while paced black→white strips cleared covered pixels. This localizes the global-refresh defect below SurfaceFlinger's rectangle selection. Separately, ordinary fast scrub frames can reach SDM at display cadence without a surfaced completion fence, making lower-level coalescing/collision/latest-buffer sampling the leading explanation for entirely skipped bands. SurfaceFlinger also exposes global completion transaction `0xff0017`, which calls `/dev/ebc` ioctl `0x7010`, but the public SDK 1.3.5 wait wrapper does not reach it on this firmware because its hidden reflected method is unavailable.
 
 ## Artifacts
 
-- Ghidra decompilation: `work/ghidra-output/libsurfaceflinger.so-epd-decompile.txt`
-- App/HWC/global debug capture: `work/palma-native/debug-coalescing-2026-08-19.log`
-- Direct region debug capture: `work/palma-native/debug-native-abc-zero-delay-2026-08-19.log`
-- Ghidra target script: `work/ghidra-scripts/DecompileEpdTargets.java`
+Private 2026-08-19 references: SurfaceFlinger EPD decompilation, the `DecompileEpdTargets.java` Ghidra script and debug captures for coalescing and zero-delay native ABC regions. These are outside the checkout. Request redacted excerpts via [evidence handling](AGENTS.md#evidence-and-privacy).

@@ -1,5 +1,7 @@
 # Deep Palma display-pipeline findings — 2026-08-18
 
+> The 220 cases are part of the [346 automated runs](AUTOMATED_FINDINGS_2026-08-18.md). These traces describe submitted updates. See the later [physical comparison](CAMERA_VALIDATION_FINDINGS_2026-08-19.md) for actual clearing and [status](IMPLEMENTATION_STATUS.md) for current defaults.
+
 This addendum records unattended runtime tracing and read-only static analysis of the connected first-generation
 Palma. It does not claim visual verification. No VCOM, front-light, firmware, root, system policy, or hardware
 setting was changed.
@@ -13,8 +15,8 @@ setting was changed.
   rectangle queues.
 - Separate `atrace` captures compared refresh-only queues at `0` and `200` ms, the `0x42` WAIT-bit form, and real
   16-band framebuffer scrubs at `31` and `219` ms per black/white phase.
-- Raw results are in `../unattended-focused-deep-20260818` and the five `../unattended-atrace*-20260818`
-  directories.
+- Private references: August 18 focused-deep matrix and five unattended atrace sessions.
+  See [evidence access](AGENTS.md#evidence-and-privacy).
 
 ## Request modes and flags
 
@@ -92,7 +94,7 @@ SurfaceFlinger/EPDC queue handling, hardware-composer/driver submission, TCON sc
 execution. `atrace` exposes `transferEpdc`, `commitEpdc`, and `clearEpdcList`, but no trustworthy per-update
 panel-completion event.
 
-## Current conclusion
+## Interpretation on August 18
 
 The strongest combined model is:
 
@@ -104,7 +106,4 @@ The strongest combined model is:
 5. the known-good approximately seven-second scrub works by creating real black→white changes and spacing them far
    enough apart for this device's lower pipeline.
 
-The safe resolution remains a BOOX firmware fix: privileged true-global coverage, no unchanged-tile suppression for
-Full Refresh, and a real driver/TCON completion fence. Until then, keep the physically verified 16-band, roughly
-seven-second scrub as the default. Faster timings require synchronized external-camera validation and should not
-replace it based only on software logs.
+The proposed vendor investigation was to check unchanged-tile handling and provide a reliable physical-completion signal. The roughly seven-second opaque control was retained at this stage. Shorter schedules require external-camera evidence.

@@ -1,62 +1,52 @@
-# 2026-08-19 camera-validation result
+# Status and next steps
 
-- The continuous 33-run external-camera recording completed without a crash, ANR, or timeout. Run 32 was software-rejected because the optional accessibility service was not enabled; it is not evidence that the accessibility algorithm executed and failed.
-- Run 12 is decisive: the true global `0xff0023/0x62` request reached SDM as a full-panel waveform-2/full update before the `0xff0017` wait began, yet the camera showed no meaningful checker-ghost clearing. The wait returned in 3 ms.
-- Runs 13–18 show progressively worse missed bands as commit settle decreases or band count increases. Across the real-wait suite, ioctl-backed waits returned in 1–7 ms and did not provide physical completion.
-- Runs 2 and 33 confirm the 16-band × 220 ms scrub remains reliable for the app-owned region. Run 29 confirms the same timing works through the overlay route.
-- Runs 23 and 24 appeared clean at duplicate 100 ms and bottom-to-top 140 ms respectively, but each has only one camera sample and is not promoted to the default.
-- Camera sidecars and merged software evidence are preserved under `outputs/camera-comprehensive-camera-20260819-185116/camera-review/`.
+## Establish the baseline
 
-# 2026-08-19 static-ordering increment
+Start on `main`. Check your actual checkout, uncommitted work and refs before relying on this snapshot. The last command requires network access to the project remote.
 
-- Version `0.3.1` keeps the 33-run suite and the known-good production scrub unchanged.
-- Run 12 now performs global GC `0xff0023/0x62`, waits 50 ms for the scheduled SurfaceFlinger frame to reach HWC/SDM, then invokes global wait `0xff0017` on a worker thread.
-- The pure global-GC action remains available in the diagnostics menu, so the ordered test does not remove the original control.
-- Device smoke validation observed the full-panel waveform-2/full-update SDM event before the wait began; the wait returned in 6 ms with no crash, ANR, timeout, or unavailable result.
-- The parser records global-wait duration, availability, and whether any SDM event was observed between the global call and wait begin.
-- Static analysis proves that `0xff0023` schedules a refresh but does not wait, while `0xff0017` directly calls `ioctl(epdc_fd, 0x7010, 0)`. It does not prove what the kernel considers complete.
-- No BOOX framework caller was found that automatically pairs `repaintEverything(...)` with `waitForUpdateFinished()`.
+```sh
+git status --short --branch
+git log -1 --oneline
+git branch -avv
+git ls-remote --heads --tags origin
+```
 
-# 2026-08-19 real Binder camera-suite increment
+On 2026-12-13 [GitHub](https://github.com/qayshp/palma-screen-scrub) had only [main](https://github.com/qayshp/palma-screen-scrub/branches) at [f8e308b](https://github.com/qayshp/palma-screen-scrub/commit/f8e308b180d0d6c34e918575e48971d2e529591f). No [issues](https://github.com/qayshp/palma-screen-scrub/issues), [PRs](https://github.com/qayshp/palma-screen-scrub/pulls), tags, [releases](https://github.com/qayshp/palma-screen-scrub/releases) or [Actions runs](https://github.com/qayshp/palma-screen-scrub/actions) were found. Recheck these for active work. Earlier [reconstructed commits](docs/PROJECT_HISTORY.md) are incomplete milestones.
 
-- Version `0.3.0` first added direct SurfaceFlinger transactions from the ordinary app process.
-- `true-global-gc` sends transaction `0xff0023` with mode `0x62`; device smoke validation produced SDM waveform 2/full update over `0,0,1648,824`.
-- `real-wait-scrub` calls transaction `0xff0017` on a worker thread after every black and white View draw plus configurable post-draw settle.
-- `overlay-real-wait-scrub` applies the same sequencing to `TYPE_APPLICATION_OVERLAY` and removes the overlay unattended.
-- `comprehensive-camera` is a fixed 33-run profile. Global GC is run 12, the first real-wait scrub is run 13, and the final run is the known-good 16-band × 220 ms scrub.
-- Real-wait durations and availability are parsed into each run's JSON artifact. The suite continues after every result and never branches on unobservable physical success.
-- Prior v0.2.0 APKs and hashes are archived in `releases/archive/2026-08-19-pre-real-binder-suite-v0.2.0/`.
-- App smoke tests prove Binder submission and returned waits, not physical completion. External video remains decisive because `0xff0017` returned in approximately 2–21 ms.
+| Evidence | What is established |
+| --- | --- |
+| Current source | `dev.palma.screenscrub` 0.5.1 (7). [Host builds](VALIDATION.md) passed without the SDK and with a local BOOX 1.3.5 AAR. Online SDK resolution unverified. No instrumented or unit test suite. |
+| Last documented installation | 2026-08-23, 0.5.1 SDK debug on a first-generation Palma, Android 11. Package routing and a saved Safe run verified in software. No verified physical double-click or current installed version. |
+| Panel evidence | [August 19](CAMERA_VALIDATION_FINDINGS_2026-08-19.md) supports paced opaque 16-band scrubbing on the affected device. [Later trials](docs/FIELD_NOTES.md) support duplicate 100 ms on limited samples. The recorded T2 trials actually ran T0. |
+| After repair | The owner reported effective system Full Refresh in September after a wipe and service. No controlled post-repair comparison. First check whether the symptom still exists before planning a new recording. |
 
-# 2026-08-16 diagnostic increment
+## Production profiles
 
-Implemented on top of the known-good strip renderer:
+Keep the primary launch immediate, using the saved choice and returning to the prior app. [Settings](app/src/main/java/dev/palma/screenscrub/ScrubSettingsActivity.kt) saves `production_profile_id` independently of [diagnostic parameters](app/src/main/java/dev/palma/screenscrub/ScrubConfig.kt). [ScrubProfile.kt](app/src/main/java/dev/palma/screenscrub/ScrubProfile.kt) defines the stable IDs and fallback. All run one top-down pass over 16 horizontal bands with no extra safety delay and a 500 ms final settle. The diagnostic quiet hold is separate.
 
-- Six launcher entries: the default package launch, explicit Diagnostics, Quick Scrub, Quick Overlay Scrub, Quick 16-Band Diagnostic, and Quick Accessibility White-Pixel Refresh. The default package/BOOX quick-action target is configurable and initially Quick Scrub.
-- Persistent Quick Scrub settings: bands, black/white dwell, safety delay, final settle, repeat count, duplicate submissions, and direction.
-- Known-good configured sweep, fixed 16-band sweep, whole black-to-white, checker-to-inverse-to-white, timing sweep, two public ONYX waits, and the three public GC routes.
-- Normal Android `TYPE_APPLICATION_OVERLAY` known-good sweep with Android's standard overlay-permission continuation.
-- Optional Android 11 AccessibilityService screenshot experiment: screenshot stays in memory, samples logically white 32-pixel tiles, overlays them black, then removes the overlay after dwell/settle. It fails gracefully if the service, screenshot API, or secure content prevents capture.
-- Structured app-owned event log, persisted run summaries, newest-run annotations, in-app live log, history, and clipboard full report.
+| Profile and stable ID | Requested sequence per band | Evidence boundary |
+| --- | --- | --- |
+| Progressive · `PROGRESSIVE_T2_16X220` | T2 starts black, schedules white at +220 ms and transparent at +440 ms. Next band starts at +220 ms. | Default for missing/unknown IDs. Reveals the app as work advances. Physical performance of this pipeline remains open. |
+| Fast · `FAST_T0_16X100_DUP2` | T0 opaque, black, black, white, white with 100 ms per submission. | The duplicates are consecutive submissions of each color, not two passes. Two clean corrective trials. |
+| Safe · `SAFE_T0_16X220` | T0 opaque, black then white with 220 ms each. | Closest production counterpart to the original conservative control. |
 
-Safety and limitation notes:
+These are scheduling targets. [OverlayScrubController](app/src/main/java/dev/palma/screenscrub/OverlayScrubController.kt) uses `runSweep` for T0 and absolute callback times in `runPipelinedSweep` for T2. Delays under load can compress intervals. Transparency reveals content and does not itself clean pixels. T1 sequential reveal remains experimental. Do not extrapolate Fast results to shorter T2 timings.
 
-- No VCOM, light, root, firmware, or privileged APIs are used.
-- The Experimental APIs preference is default-off. This build inventories reflected runtime API metadata, but deliberately does not invoke undocumented/private methods.
-- Newly discovered public refresh methods are separately testable behind that preference: `refreshScreen(GC)`, explicit full-view `refreshScreenRegion(GC)`, controller/device `applyGCOnce()`, and all three GC-interval variants (including both boolean values). Scope-policy methods remain non-invocable.
-- GC/refresh experiments log exact signatures, call begin/return timing, requested and actual dimensions, system insets, and a configurable solid-white quiet hold (default 3000 ms).
-- The band-count matrix now tests 2, 4, 8, 16, and 32 bands at independently configurable black/white dwell values.
-- Android 11 ordinary apps cannot be assumed to read global system logcat. The live log is app-owned; use ADB for BOOX/SDM logs.
-- Camera-visible results remain required to establish panel behavior. The Android draw callback and both tested public ONYX wait APIs previously returned far earlier than a physical E Ink update could complete.
-- A debug-only, non-launcher ADB automation alias now runs the existing safe tests from explicit intents. It requires `confirmSafe=true`, refuses non-debuggable builds, and leaves all scope-policy APIs disabled.
-- The unattended runner completed 126 valid runs with no crash, ANR, timeout, or incomplete marker. It captures raw/filtered logcat, device state, parsed JSON, and Markdown analysis.
-- Firmware bytecode confirms that SDK 1.3.5's expected constants and global repaint method exist but are hidden/blocklisted. The SDK maps `GC` to invalid native mode `0`; guarded direct view mode `0x02/0x42/0x62` submissions reach SurfaceFlinger as waveform `2`.
-- Custom native regions produce anomalous transformed SurfaceFlinger rectangles, and the public wait path is not a reliable physical fence. Neither is used to replace the known-good default scrub.
-- The accessibility mask is deliberately coarse and tile-based; it does not export screenshots and does not alter the underlying app. It needs a device-side enablement test because Accessibility screenshot support can be disabled or limited by firmware/security policy.
+## Code map and boundaries
 
-Still intentionally deferred:
+- [Manifest](app/src/main/AndroidManifest.xml) → [MainActivity](app/src/main/java/dev/palma/screenscrub/MainActivity.kt) routes Quick and Diagnostics. Settings has its own activity. Older six-launcher and configurable-default descriptions are superseded. [Launcher checks](ADB_LIVE_EXPERIMENTS.md) explain the alias priorities and warm-start caveat.
+- [ProductionScrubGate](app/src/main/java/dev/palma/screenscrub/ProductionScrubGate.kt) limits overlap. MainActivity handles overlay permission and continuation, moves its task behind the overlay and finishes after cleanup. Check the foreground app and absence of leftover windows separately. A finish log cannot prove removal or system-bar coverage.
+- [InkTestView](app/src/main/java/dev/palma/screenscrub/InkTestView.kt) renders app-owned patterns. [BooxEpdBridge](app/src/main/java/dev/palma/screenscrub/BooxEpdBridge.kt) handles optional reflected APIs. [SurfaceFlingerEpdBridge](app/src/main/java/dev/palma/screenscrub/SurfaceFlingerEpdBridge.kt) uses direct Binder with a time-limited `/system/bin/service` fallback for firmware-specific diagnostics. Keep experimental calls out of production.
+- [DiagnosticLog](app/src/main/java/dev/palma/screenscrub/DiagnosticLog.kt) retains up to 500 live events and 80 persisted run summaries. The clipboard report includes only the last 12 summaries. System display logs require separate capture. [AccessibilityRefreshService](app/src/main/java/dev/palma/screenscrub/AccessibilityRefreshService.kt) optionally samples logical white tiles in memory on API 30+. Secure content or missing support can block capture. Physical benefit is unverified.
+- Declared minimum API 26 is not a verified compatibility floor. The overlay code accesses `context.display` (API 30). Older Android versions and other BOOX firmware need separate review.
 
-- Per-test custom checker cell size and accessibility threshold/tile inputs.
-- Overlay wait-strategy variants and an experimentally proven fastest-overlay configuration.
-- Invocation UI for private/reflected ONYX methods. Any addition needs a separately reviewed safety allowlist.
-- History comparison, per-run deletion, and JSON-file export. The internal history JSON and full clipboard report are already available for diagnosis.
+## Continuation and open decisions
+
+The agreed product is a one-tap selectable workaround plus separate diagnostics. No active PR or ordered backlog was found. These are suggested steps based on evidence gaps, not commitments.
+
+1. **Camera handoff.** Start with the [synthetic mismatch](docs/FIELD_NOTES.md#presentation-mismatch). Trace `launchAutomation` → `runCameraPrelude` → `runAutomationExperiment`. Preserve the requested presentation through the prelude. Check T0/T1/T2 with and without it, including the default. Store requested and observed modes separately in the runners. Reject missing, mismatched, rejected or incomplete executions. Preserve production and wait controls.
+2. **Timing analysis.** Pair markers within one host/run in the [short](tools/palma_short_camera_suite.py) and [corrective](tools/palma_corrective_overlay_suite.py) parsers. Both [stale-end inputs](docs/FIELD_NOTES.md#timing-mismatch) should yield 5.012 s. Flag missing or ambiguous pairs. Simulate a one-hour clock offset and a delayed video start. Align to a common origin or reject unsynchronized offsets. Reconcile the [seed hold budget and UI dump handling](CAMERA_PRESETS.md#known-validity-traps) before further mode comparisons. Both engineering tasks can begin offline.
+3. **With an authorized affected unit**, repeat opaque controls alongside verified T2. Check transparent transitions for every band. Camera automation leaves a white view underneath, so separately verify production Progressive reveals recognizable non-sensitive content in the previous app. Score covered pixels and navigation area separately. Without a visible seed, clearing effectiveness is unscorable. Verify physical Smart Button double-click, permission denial/return, foreground restoration, cleanup, reentry and saved choice after an approved reboot. Use [validation](VALIDATION.md) and [camera guidance](CAMERA_SUITE.md).
+4. **Still unresolved:** whether any downstream stage skips unchanged regions, whether temperature independently affects response, and what the firmware wait guarantees. See the [manual comparison](DEBUG_CAPTURE.md) before pursuing these. No evidence justifies hardware tuning.
+
+A Quick Settings tile, custom checker/tile inputs and history comparison, deletion or export are deferred ideas. Scope-policy calls, arbitrary private API invocation and automatic refresh-mode changes remain outside the production design. Record new decisions and evidence per the [contributor guide](AGENTS.md).
