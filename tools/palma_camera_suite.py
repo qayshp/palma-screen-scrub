@@ -7,6 +7,7 @@ import argparse
 import dataclasses
 import datetime as dt
 import hashlib
+import re
 import json
 import subprocess
 import sys
@@ -16,6 +17,22 @@ from palma_epd_test import Adb, RunSpec, capture_state, connected_serials, resol
 
 
 PACKAGE = "dev.palma.screenscrub"
+
+
+def verified_apk(adb: Adb) -> str:
+    apk = Path(__file__).resolve().parents[1] / "app/build/outputs/apk/debug/app-debug.apk"
+    if adb.run("shell", "getprop", "ro.product.model").strip() != "Palma":
+        raise RuntimeError("expected first-generation Palma")
+    if "DEBUGGABLE" not in adb.run("shell", "dumpsys", "package", PACKAGE):
+        raise RuntimeError("missing debug package")
+    installed = adb.run("shell", "pm", "path", PACKAGE).strip()
+    if not re.fullmatch(r"package:/[a-zA-Z0-9/_.=+~-]+/base\.apk", installed):
+        raise RuntimeError("expected one installed base APK")
+    digest = hashlib.sha256(apk.read_bytes()).hexdigest().upper()
+    reported = adb.run("shell", "sha256sum", installed.removeprefix("package:")).split()
+    if not reported or reported[0].upper() != digest:
+        raise RuntimeError("cannot verify installed APK against local debug build")
+    return digest
 
 
 def camera_case(spec: RunSpec, detail: str, quiet_ms: int = 5_000, title: str = "") -> RunSpec:
@@ -483,7 +500,7 @@ def manifest_markdown(metadata: dict, runs: list[dict]) -> str:
             if run.get("realWaitUnavailableCount", 0)
             else "SKIPPED/UNAVAILABLE"
             if run.get("automationRejected")
-            else "completed"
+            else "INVALID" if run.get("validationErrors") else "completed"
         )
         rows.append(
             f"| `{run['visibleRunId']}` | {run['label']} | {result} | {run['hostDurationSeconds']} s | "
@@ -524,43 +541,37 @@ def main() -> int:
         raise RuntimeError(f"expected one connected ADB device, found {serials}")
     adb = Adb(adb_path, serial)
 
-    package_info = adb.run("shell", "dumpsys", "package", PACKAGE, check=False)
-    if "DEBUGGABLE" not in package_info:
-        raise RuntimeError("the installed Palma Screen Scrub package is missing or is not a debug build")
+    apk_hash = verified_apk(adb)
 
     timestamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
     default_output = Path(__file__).resolve().parents[2] / f"camera-{args.profile}-{timestamp}"
     output_dir = (args.output or default_output).resolve()
     output_dir.mkdir(parents=True, exist_ok=args.resume)
-    apk_path = Path(__file__).resolve().parents[1] / "app" / "build" / "outputs" / "apk" / "debug" / "app-debug.apk"
-    apk_hash = hashlib.sha256(apk_path.read_bytes()).hexdigest().upper() if apk_path.is_file() else "unknown"
-    package_path_output = adb.run("shell", "pm", "path", PACKAGE, check=False).strip()
-    installed_path = package_path_output.removeprefix("package:")
-    installed_hash_output = adb.run("shell", "sha256sum", installed_path, check=False).strip()
-    installed_hash = installed_hash_output.split()[0].upper() if installed_hash_output else "unknown"
-    if apk_hash != "unknown" and installed_hash != "unknown" and apk_hash != installed_hash:
-        raise RuntimeError(
-            "installed APK does not match app/build/outputs/apk/debug/app-debug.apk; "
-            f"local={apk_hash} installed={installed_hash}"
-        )
     metadata = {
         "schemaVersion": 1,
         "profile": args.profile,
         "serial": serial,
         "startedAt": dt.datetime.now().astimezone().isoformat(),
         "apkSha256": apk_hash,
-        "installedApkSha256": installed_hash,
+        "installedApkSha256": apk_hash,
         "standardPrecondition": {"checkerMs": 600, "inverseCheckerMs": 600, "whiteBaselineMs": 800},
         "finalWhiteHoldMs": 5_000,
         "physicalEvidence": "EXTERNAL CAMERA REQUIRED",
     }
     metadata_path = output_dir / "metadata.json"
-    if not args.resume or not metadata_path.exists():
+    if args.resume:
+        previous = json.loads(metadata_path.read_text(encoding="utf-8"))
+        if any(previous.get(key) != metadata[key] for key in ("serial", "profile", "installedApkSha256", "apkSha256")):
+            raise RuntimeError("cannot resume a different build, device or profile")
+    else:
         metadata_path.write_text(json.dumps(metadata, indent=2), encoding="utf-8")
         capture_state(adb, output_dir, "before")
 
     manifest_path = output_dir / "manifest.json"
     records = json.loads(manifest_path.read_text(encoding="utf-8")) if args.resume and manifest_path.exists() else []
+    if any(row.get("spec", {}).get("experiment") == "overlay-scrub" and
+           ("validationErrors" not in row or row["validationErrors"]) for row in records):
+        raise RuntimeError("unverified overlay in manifest; preserve it and start a fresh suite")
     records = [record for record in records if not record["timedOut"] and not record["fatalOrAnr"]]
     if args.resume and manifest_path.exists():
         manifest_path.write_text(json.dumps(records, indent=2), encoding="utf-8")
@@ -637,7 +648,7 @@ def main() -> int:
         suite_log.close()
         capture_state(adb, output_dir, "after")
 
-    failures = [record for record in records if record["timedOut"] or record["fatalOrAnr"]]
+    failures = [record for record in records if record["timedOut"] or record["fatalOrAnr"] or record.get("validationErrors")]
     print(f"COMPLETE: tests={len(records)}/{total}; failures={len(failures)}; output={output_dir}")
     return 1 if failures else 0
 

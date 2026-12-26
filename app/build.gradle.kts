@@ -27,6 +27,8 @@ android {
 }
 
 dependencies {
+    testImplementation("junit:junit:4.13.2")
+
     if (providers.gradleProperty("includeBooxSdk").orNull == "true") {
         implementation("com.onyx.android.sdk:onyxsdk-device:1.3.5")
     }

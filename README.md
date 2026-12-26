@@ -25,7 +25,7 @@ Read the [shared project guide](AGENTS.md), then [check the current baseline and
 | Build or verify a change | [Validation](VALIDATION.md) · [ADB and launcher checks](ADB_LIVE_EXPERIMENTS.md) |
 | Reproduce a ghost or compare refresh methods | [Manual protocol](DEBUG_CAPTURE.md) · [Historical BOOX report](BOOX_BUG_REPORT.md) |
 | Plan or interpret a recording | [Camera workflows](CAMERA_SUITE.md) · [Preset differences and pitfalls](CAMERA_PRESETS.md) |
-| Understand the results | [August 19 camera findings](CAMERA_VALIDATION_FINDINGS_2026-08-19.md) · [Later trials and repair](docs/FIELD_NOTES.md) |
+| Understand the results | [August 19 camera findings](CAMERA_VALIDATION_FINDINGS_2026-08-19.md) · [Trial corrections](docs/FIELD_NOTES.md) · [Checker analysis](VALIDATION.md#checker-stills) · [Repair evidence and next comparison](docs/REPAIR_EVIDENCE.md) |
 | Investigate SDK or firmware | [ONYX API inventory](ONYX_API_INVENTORY_NOTES.md) · [Automated runs](AUTOMATED_FINDINGS_2026-08-18.md) · [Queue traces](DEEP_PIPELINE_FINDINGS_2026-08-18.md) |
 | Trace full refresh or per-app modes | [Display pipeline](DOWNSTREAM_PIPELINE_FINDINGS_2026-08-19.md) · [Submission ordering](STATIC_ORDERING_FINDINGS_2026-08-19.md) · [Regal visibility](REGAL_PACKAGE_POLICY_FINDINGS.md) · [UI route](REGAL_USERSPACE_PATH.md) |
 | Interpret revisions or locate private evidence | [Reconstructed history](docs/PROJECT_HISTORY.md) · [Evidence handling](AGENTS.md#evidence-and-privacy) |

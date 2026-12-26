@@ -29,7 +29,7 @@ The ordinary-app runtime probe confirmed `oec_service` is ready and returned `fa
 
 ## Restoration
 
-The next-phase and short suites try to capture both selections and restore them in a `finally` block. Missing values fall back to Regal for Microsoft Launcher and HD for Settings, which could change the user's configuration. Record both manually before starting. On the 2026-08-20 preflight they were:
+Short and next-phase require both starting modes and attempt to restore each independently after the trials. They no longer substitute the August values for unknown settings. Record both and the foreground manually first. Preflight, smoke, interruptions or a disconnect can leave the UI changed; a mode restore does not restore the original foreground. On the 2026-08-20 preflight the modes were:
 
 - Microsoft Launcher: `Regal`
 - Settings: `HD`

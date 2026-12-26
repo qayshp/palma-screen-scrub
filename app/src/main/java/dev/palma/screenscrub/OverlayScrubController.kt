@@ -65,7 +65,7 @@ class OverlayScrubController(
                 "I",
                 "OVERLAY",
                 "OVERLAY_ADDED type=TYPE_APPLICATION_OVERLAY width=${view.width} height=${view.height} " +
-                    "display=${context.display?.mode?.physicalWidth}x${context.display?.mode?.physicalHeight} flags=${params.flags} " +
+                    "display=${view.display?.mode?.physicalWidth}x${view.display?.mode?.physicalHeight} flags=${params.flags} " +
                     "presentation=${presentationMode.wireValue} sequence=$sequenceMode",
             )
             onAdded?.invoke()

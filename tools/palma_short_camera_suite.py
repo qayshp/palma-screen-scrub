@@ -6,29 +6,28 @@ from __future__ import annotations
 import argparse
 import csv
 import dataclasses
-import datetime as dt
-import hashlib
 import json
-import re
 import subprocess
 import time
 from pathlib import Path
 
-from palma_camera_suite import next_phase_overlay_cases
+from palma_camera_suite import next_phase_overlay_cases, verified_apk
 from palma_epd_test import Adb, RunSpec, connected_serials, resolve_adb, run_one
+from palma_evidence import review_window, seed_errors
 from palma_next_phase_suite import (
     LAUNCHER,
     PACKAGE,
-    SETTINGS,
+    SEED_MS,
     BooxUi,
+    capture_modes,
     capture_temperature,
-    foreground_package,
-    launch_automation,
     now,
     overlay_record,
     parse_display_events,
+    restore_modes,
+    run_seed_trial,
     show_slate,
-    wait_for_log,
+    sync_camera,
 )
 
 
@@ -63,10 +62,8 @@ CANDIDATE_VARIANTS = {
 INTRO_SECONDS = 10.0
 OUTRO_SECONDS = 10.0
 PHYSICAL_HOLDS_SECONDS = (3.0, 3.0, 5.0)
-PHYSICAL_TRIAL_SECONDS = 26.7
-PHYSICAL_FIRST_TAP_SECONDS = 10.0
-SHORT_SEED_WHITE_HOLD_MS = 22_000
-LOG_TIMESTAMP_RE = re.compile(r"^(\d\d-\d\d \d\d:\d\d:\d\d\.\d\d\d)")
+PHYSICAL_TRIAL_SECONDS = 46.0
+PHYSICAL_FIRST_TAP_SECONDS = 21.0
 
 
 def selected_labels(prescreen_state: dict | None) -> list[str]:
@@ -153,13 +150,13 @@ def planned_records(specs: list[RunSpec], prescreen_state: dict | None = None) -
                     "refreshPasses": 3,
                     "evaluationHoldsSeconds": list(PHYSICAL_HOLDS_SECONDS),
                 },
-                "booxSelectedMode": mode,
+                "booxSelectedMode": None,
                 "overlayMode": "T0 seed hold",
                 "bandCount": None,
                 "direction": None,
                 "duplicateCount": None,
-                "phaseTiming": f"checker 600 ms; inverse 600 ms; white hold {SHORT_SEED_WHITE_HOLD_MS} ms",
-                "physicalResult": "PENDING_CAMERA",
+                "phaseTiming": f"checker 600 ms; inverse 600 ms; white hold {SEED_MS} ms",
+                "physicalResult": "PLANNED_NOT_RUN",
             }
         )
         index += 1
@@ -178,12 +175,14 @@ def planned_records(specs: list[RunSpec], prescreen_state: dict | None = None) -
                 },
                 "booxSelectedMode": "unchanged",
                 "overlayMode": spec.overlay_presentation.upper(),
+                "requestedPresentation": spec.overlay_presentation,
+                "observedPresentation": None,
                 "bandCount": spec.bands,
                 "direction": "bottom-to-top" if spec.bottom_to_top else "top-to-bottom",
                 "duplicateCount": spec.duplicates,
                 "phaseTiming": {"blackMs": spec.black_ms, "whiteMs": spec.white_ms},
                 "promotionEligible": False if residual_diagnostic else None,
-                "physicalResult": "PENDING_CAMERA",
+                "physicalResult": "PLANNED_NOT_RUN",
             }
         )
         index += 1
@@ -234,7 +233,7 @@ def write_manifest(output_dir: Path, records: list[dict], metadata: dict) -> Non
     (output_dir / "SHORT_CAMERA_MANIFEST.json").write_text(json.dumps(payload, indent=2), encoding="utf-8")
     fields = [
         "run", "section", "testName", "booxSelectedMode", "overlayMode", "bandCount", "direction",
-        "duplicateCount", "phaseTiming", "promotionEligible", "actualElapsedDuration", "physicalResult",
+        "duplicateCount", "phaseTiming", "promotionEligible", "actualElapsedDuration", "physicalResult", "requestedPresentation", "observedPresentation", "errors",
     ]
     with (output_dir / "SHORT_CAMERA_MANIFEST.csv").open("w", newline="", encoding="utf-8") as handle:
         writer = csv.DictWriter(handle, fieldnames=fields, extrasaction="ignore")
@@ -253,15 +252,16 @@ def write_manifest(output_dir: Path, records: list[dict], metadata: dict) -> Non
         f"- Runs: `{len(records)}`",
         f"- Status: `{metadata['status']}`",
         f"- Estimated programmed duration: `{format_offset(metadata['estimatedDurationSeconds'])}`",
-        "- Physical results remain `PENDING_CAMERA` until external-camera review.",
+        "- Review only PENDING_CAMERA rows. INVALID runs are excluded from the index.",
         "",
-        "| Run | Section | Test | BOOX mode | Overlay | Parameters |",
-        "| ---: | --- | --- | --- | --- | --- |",
+        "| Run | Section | Test | BOOX mode | Requested | Observed | Result | Parameters |",
+        "| ---: | --- | --- | --- | --- | --- | --- | --- |",
     ]
     for record in records:
         rows.append(
             f"| {record['run']:02d} | {record['section']} | {record['testName']} | "
             f"{record.get('booxSelectedMode', '')} | {record.get('overlayMode', '')} | "
+            f"{record.get('observedPresentation', '')} | {record['physicalResult']} | "
             f"`{json.dumps(record.get('parameters', {}), separators=(',', ':'))}` |"
         )
     (output_dir / "SHORT_CAMERA_MANIFEST.md").write_text("\n".join(rows) + "\n", encoding="utf-8")
@@ -274,7 +274,7 @@ def write_review_index(output_dir: Path, windows: list[dict], metadata: dict) ->
         f"- Preset: `SHORT_CAMERA`",
         f"- Timeline basis: `{metadata['timelineBasis']}`",
         f"- Estimated programmed duration: `{format_offset(metadata['estimatedDurationSeconds'])}`",
-        "- BOOX checkpoints begin at each refresh tap: 3 seconds after passes 1 and 2, then 5 seconds after pass 3.",
+        "- BOOX checkpoints begin after each tap returns: 3 seconds after passes 1 and 2, then 5 after pass 3.",
         "- Before execution these offsets are estimates; execution rewrites this index from captured host/log timestamps.",
         "",
         "| Run | Test | Checkpoint | Start | End | Duration | Basis |",
@@ -290,31 +290,6 @@ def write_review_index(output_dir: Path, windows: list[dict], metadata: dict) ->
     (output_dir / "CAMERA_REVIEW_INDEX.md").write_text("\n".join(rows) + "\n", encoding="utf-8")
     (output_dir / "CAMERA_REVIEW_INDEX.json").write_text(json.dumps({"metadata": metadata, "windows": windows}, indent=2), encoding="utf-8")
 
-
-def parse_log_timestamp(line: str) -> dt.datetime | None:
-    match = LOG_TIMESTAMP_RE.match(line)
-    return dt.datetime.strptime(match.group(1), "%m-%d %H:%M:%S.%f") if match else None
-
-
-def actual_overlay_window(raw_path: Path, spec: RunSpec, run_start_elapsed: float) -> dict:
-    raw = raw_path.read_text(encoding="utf-8", errors="replace").splitlines()
-    host_run_id = f"r{spec.camera_index:03d}-{spec.label}"[:80]
-    host_begin_line = next(line for line in raw if f"AUTOMATION_HOST_BEGIN_{host_run_id}" in line)
-    quiet_begin_line = next(line for line in raw if "QUIET_HOLD_BEGIN" in line)
-    quiet_end_line = next(line for line in raw if "QUIET_HOLD_END" in line)
-    host_begin = parse_log_timestamp(host_begin_line)
-    quiet_begin = parse_log_timestamp(quiet_begin_line)
-    quiet_end = parse_log_timestamp(quiet_end_line)
-    if host_begin is None or quiet_begin is None or quiet_end is None:
-        raise RuntimeError(f"missing timestamp in quiet window for {spec.label}")
-    return {
-        "run": spec.camera_index,
-        "test": spec.label,
-        "checkpoint": "quiet evaluation window",
-        "startSeconds": run_start_elapsed + (quiet_begin - host_begin).total_seconds(),
-        "endSeconds": run_start_elapsed + (quiet_end - host_begin).total_seconds(),
-        "basis": "captured log timestamps",
-    }
 
 
 def run_short_physical_trial(
@@ -336,36 +311,16 @@ def run_short_physical_trial(
         f"RUN {index:02d} / {total:02d}",
         f"BOOX PHYSICAL TEST | MODE {mode.upper()} | 3 FULL REFRESHES | HOLDS 3S / 3S / 5S",
     )
-    adb.run("logcat", "-b", "all", "-c", check=False)
     host_start = now()
     device_start = adb.run("shell", "date", "+%Y-%m-%dT%H:%M:%S%z").strip()
     temperature = capture_temperature(adb)
     adb.run("shell", "am", "start", "-W", "-n", LAUNCHER)
     time.sleep(1.0)
     host_run_id = f"r{index:03d}-{label}"
-    launch_output = launch_automation(
-        adb,
-        "overlay-seed-hold",
-        host_run_id,
-        [
-            "--ei", "bands", "16",
-            "--el", "blackMs", "220",
-            "--el", "whiteMs", "220",
-            "--el", "quietMs", str(SHORT_SEED_WHITE_HOLD_MS),
-            "--el", "cameraPreconditionMs", "600",
-            "--es", "overlayPresentation", "t0",
-        ],
+    launch_output, resumed, selection, refreshes, raw = run_seed_trial(
+        adb, ui, mode, host_run_id, PHYSICAL_HOLDS_SECONDS, f"short-run-{index:02d}-{mode.lower()}",
     )
-    wait_for_log(adb, "SEED_WHITE_HOLD_BEGIN", 12)
-    resumed = foreground_package(adb)
-    selection = ui.select_mode(mode, f"short-run-{index:02d}-{mode.lower()}")
-    time.sleep(2.0)
-    refreshes = []
-    for refresh_pass, hold in enumerate(PHYSICAL_HOLDS_SECONDS, 1):
-        refreshes.append(ui.full_refresh(mode, refresh_pass))
-        time.sleep(hold)
-    wait_for_log(adb, f"AUTOMATION_END hostRunId={host_run_id}", 12)
-    raw = adb.run("logcat", "-b", "all", "-d", "-v", "threadtime", check=False)
+    errors = seed_errors(raw, host_run_id, mode, PHYSICAL_HOLDS_SECONDS, SEED_MS)
     parsed = parse_display_events(raw)
     host_end = now()
     device_end = adb.run("shell", "date", "+%Y-%m-%dT%H:%M:%S%z").strip()
@@ -397,10 +352,10 @@ def run_short_physical_trial(
         "bandCount": None,
         "direction": None,
         "duplicateCount": None,
-        "phaseTiming": f"checker 600 ms; inverse 600 ms; white hold {SHORT_SEED_WHITE_HOLD_MS} ms",
+        "phaseTiming": f"checker 600 ms; inverse 600 ms; white hold {SEED_MS} ms",
         "actualElapsedDuration": None,
-        "errors": [],
-        "physicalResult": "PENDING_CAMERA",
+        "errors": errors,
+        "physicalResult": "INVALID" if errors else "PENDING_CAMERA",
     }
     (run_dir / f"{stem}.json").write_text(json.dumps(record, indent=2), encoding="utf-8")
     return record
@@ -419,8 +374,9 @@ def execute(args: argparse.Namespace, output_dir: Path, specs: list[RunSpec], pr
     runs_dir.mkdir(parents=True, exist_ok=True)
     raw_dir.mkdir(parents=True, exist_ok=True)
     ui = BooxUi(adb, raw_dir)
-    initial = {"foreground": "captured before run", "launcher": None, "settings": None}
-    apk_path = Path(__file__).resolve().parents[1] / "app" / "build" / "outputs" / "apk" / "debug" / "app-debug.apk"
+    apk_hash = verified_apk(adb)
+    if prescreen_state.get("apkSha256") != apk_hash or prescreen_state.get("serial") != serial:
+        raise RuntimeError("prescreen build or device mismatch")
     total_runs = len(PHYSICAL_TRIALS) + len(specs)
     metadata = {
         "preset": PRESET,
@@ -430,8 +386,8 @@ def execute(args: argparse.Namespace, output_dir: Path, specs: list[RunSpec], pr
         "serial": serial,
         "totalRuns": total_runs,
         "estimatedDurationSeconds": estimated_duration_seconds(specs),
-        "timelineBasis": "captured host/log timestamps",
-        "apkSha256": hashlib.sha256(apk_path.read_bytes()).hexdigest().upper(),
+        "timelineBasis": "suite-relative estimates; align recorded slates, not camera start",
+        "apkSha256": apk_hash,
         "physicalEvidence": "EXTERNAL CAMERA REQUIRED",
         "visualPrescreen": {
             "cameraValidation": False,
@@ -439,19 +395,11 @@ def execute(args: argparse.Namespace, output_dir: Path, specs: list[RunSpec], pr
             "classifications": {item["id"]: item["classification"] for item in prescreen_state["candidates"]},
         },
     }
-    suite_start_wall = dt.datetime.now().astimezone()
     suite_start_monotonic = time.monotonic()
     records: list[dict] = []
     windows: list[dict] = []
 
-    adb.run("shell", "am", "start", "-W", "-n", LAUNCHER)
-    _, launcher_state, _ = ui.ensure_panel("short-preflight-launcher")
-    initial["launcher"] = launcher_state["selected"]
-    adb.run("shell", "input", "keyevent", "BACK", check=False)
-    adb.run("shell", "am", "start", "-W", "-n", SETTINGS)
-    _, settings_state, _ = ui.ensure_panel("short-preflight-settings")
-    initial["settings"] = settings_state["selected"]
-    adb.run("shell", "input", "keyevent", "BACK", check=False)
+    initial = capture_modes(adb, ui)
     metadata["initialState"] = initial
 
     log_handle = (camera_dir / "logcat.txt").open("w", encoding="utf-8")
@@ -465,15 +413,13 @@ def execute(args: argparse.Namespace, output_dir: Path, specs: list[RunSpec], pr
     restoration_errors: list[str] = []
     try:
         show_slate(adb, 0, total_runs, "SHORT_CAMERA", "CAMERA SUITE STARTING | DO NOT TOUCH DEVICE", 5_000)
-        launch_automation(adb, "camera-sync", "short-camera-sync", ["--el", "blackMs", "1000", "--el", "whiteMs", "1000"])
-        wait_for_log(adb, "AUTOMATION_END hostRunId=short-camera-sync", 15)
+        sync_camera(adb)
         index = 1
         for block, trial, mode in PHYSICAL_TRIALS:
             record = run_short_physical_trial(adb, ui, output_dir, index, total_runs, block, trial, mode)
             records.append(record)
-            for refresh in record["refreshes"]:
-                tap = dt.datetime.fromisoformat(refresh["hostTap"])
-                start = (tap - suite_start_wall).total_seconds()
+            for refresh in record["refreshes"] if not record["errors"] else []:
+                start = refresh["afterTapMonotonic"] - suite_start_monotonic
                 hold = PHYSICAL_HOLDS_SECONDS[refresh["pass"] - 1]
                 windows.append(
                     {
@@ -482,7 +428,7 @@ def execute(args: argparse.Namespace, output_dir: Path, specs: list[RunSpec], pr
                         "checkpoint": f"after pass {refresh['pass']}/3",
                         "startSeconds": start,
                         "endSeconds": start + hold,
-                        "basis": "captured host tap timestamp",
+                        "basis": "suite-relative, after tap returned",
                     }
                 )
             write_manifest(output_dir, records, metadata)
@@ -499,7 +445,6 @@ def execute(args: argparse.Namespace, output_dir: Path, specs: list[RunSpec], pr
                 camera_title=f"RUN {index:02d} / {total_runs:02d}",
                 camera_detail=RESIDUAL_8X100_LABEL if residual_diagnostic else source_spec.camera_detail,
             )
-            run_start_elapsed = time.monotonic() - suite_start_monotonic
             parsed = run_one(adb, spec, index, runs_dir)
             record = overlay_record(spec, parsed, index)
             record["section"] = "C_PROGRESSIVE_TRANSPARENCY" if spec.overlay_presentation in {"t1", "t2"} else "B_FAST_OVERLAY"
@@ -509,28 +454,22 @@ def execute(args: argparse.Namespace, output_dir: Path, specs: list[RunSpec], pr
                 record["parameters"]["prescreenClassification"] = "RESIDUAL"
                 record["parameters"]["promotionEligible"] = False
             records.append(record)
-            raw_path = runs_dir / f"{index:03d}-{spec.label}-raw-logcat.txt"
-            window = actual_overlay_window(raw_path, spec, run_start_elapsed)
-            if residual_diagnostic:
-                window["test"] = RESIDUAL_8X100_LABEL
-            windows.append(window)
+            if not record["errors"]:
+                windows.append({
+                    **review_window(parsed, suite_start_monotonic),
+                    "run": index, "test": record["testName"], "checkpoint": "quiet evaluation window",
+                })
+            else:
+                record["promotionEligible"] = False
             write_manifest(output_dir, records, metadata)
             write_review_index(output_dir, windows, metadata)
             index += 1
 
-        metadata["status"] = "COMPLETE_PENDING_CAMERA_REVIEW"
+        metadata["status"] = "HAS_INVALID_RUNS" if any(row["errors"] for row in records) else "COMPLETE_PENDING_CAMERA_REVIEW"
         show_slate(adb, total_runs + 1, total_runs, "SHORT_CAMERA COMPLETE", f"RUNS {len(records)} | PHYSICAL RESULTS PENDING", 10_000)
     finally:
         adb.run("shell", "am", "force-stop", PACKAGE, check=False)
-        try:
-            adb.run("shell", "am", "start", "-W", "-n", LAUNCHER)
-            ui.select_mode(initial["launcher"] or "Regal", "short-restore-launcher")
-            adb.run("shell", "input", "keyevent", "BACK", check=False)
-            adb.run("shell", "am", "start", "-W", "-n", SETTINGS)
-            ui.select_mode(initial["settings"] or "HD", "short-restore-settings")
-            adb.run("shell", "input", "keyevent", "BACK", check=False)
-        except Exception as error:
-            restoration_errors.append(str(error))
+        restoration_errors.extend(restore_modes(adb, ui, initial))
         collector.terminate()
         try:
             collector.wait(timeout=5)
@@ -544,7 +483,7 @@ def execute(args: argparse.Namespace, output_dir: Path, specs: list[RunSpec], pr
             metadata["status"] = "COMPLETE_WITH_RESTORATION_ERRORS"
         write_manifest(output_dir, records, metadata)
         write_review_index(output_dir, windows, metadata)
-    return 1 if restoration_errors else 0
+    return 1 if restoration_errors or any(row["errors"] for row in records) else 0
 
 
 def main() -> int:
@@ -557,6 +496,8 @@ def main() -> int:
     parser.add_argument("--serial")
     args = parser.parse_args()
     output_dir = args.output.resolve()
+    if output_dir.exists() and any(output_dir.iterdir()):
+        raise RuntimeError("use an empty output directory to preserve prior evidence")
     prescreen_state = None
     if args.prescreen_state:
         prescreen_state = json.loads(args.prescreen_state.resolve().read_text(encoding="utf-8"))
@@ -581,6 +522,9 @@ def main() -> int:
         raise RuntimeError("SHORT_CAMERA not started: wait for the user to confirm that recording has begun")
     if prescreen_state is None:
         raise RuntimeError("SHORT_CAMERA not started: completed VISUAL_PRESCREEN classifications are required")
+    if any(not item.get("observedPresentation") or item["observedPresentation"] != item["presentation"]
+           for item in prescreen_state["candidates"]):
+        raise RuntimeError("live runs require a fresh prescreen with verified presentation")
     return execute(args, output_dir, specs, prescreen_state)
 
 

@@ -23,10 +23,42 @@ Expect package `dev.palma.screenscrub`, API 26/35 minimum/target and overlay per
 
 ## Host checks and acceptance
 
-1. Build the default variant. There are no checked-in unit or instrumentation tests. A successful build cannot validate Android routing or the panel.
-2. With Python 3.12 (standard library, use `python3` if needed), run the [host-only planning checks](CAMERA_PRESETS.md#host-only-checks) when working on tools. These check plan generation, not timing or display behavior.
+1. Build the default variant and run `.\gradlew.bat assembleDebug testDebugUnitTest lintDebug` or `sh ./gradlew assembleDebug testDebugUnitTest lintDebug`. [JVM tests](app/src/test/java/dev/palma/screenscrub/AutomationTest.kt) exercise dispatch, profiles, seed limits, band boundaries and the production gate. No instrumentation tests. A successful build cannot validate Android routing or the panel.
+2. With Python 3.12 (standard library, substitute `python3` if needed), run `python -B -m unittest discover -s tools` and the [host-only plans](CAMERA_PRESETS.md#host-only-checks). These exercise [synthetic and mocked inputs](tools/test_palma_evidence.py) and plan generation without ADB. [Replay](CAMERA_PRESETS.md#offline-replay) is optional and needs private files.
 3. For documentation, check relative links and headings against tracked files plus additions, verify example flags with `--help`, then run `git diff --check` and `git status --short`. For code changes record the revision, build flavor, what ran, what was inspected and what remains untested.
 4. Only on separately approved hardware, check [routing and restoration](ADB_LIVE_EXPERIMENTS.md), then the [manual controls](DEBUG_CAPTURE.md). Use [external video](CAMERA_SUITE.md) for claims about physical clearing. Keep reports redacted.
+
+## Checker stills
+
+Optional, offline: use Python 3.12 and Pillow (tested with 13.0.0, not needed for other checks). Give [checker_contrast.py](tools/checker_contrast.py) a single privately held still of the app's ten-column checker test, not a screenshot. Example for the archived run 12 image only, in its decoded 512 × 910 orientation:
+
+```sh
+python -B tools/checker_contrast.py PRIVATE/run12.jpg --corners 68 99 433 101 442 789 51 787
+```
+
+Mark the four corners of the **app content** clockwise, beginning top left. Exclude system UI. A projective mapping samples columns 2–9 at three heights in each strip, with a three-pixel sample median per cell. Alternating second differences suppress linear brightness gradients. Values are the magnitude of the average signed difference divided by two, then the median of the three heights. Compare [strip readings](docs/FIELD_NOTES.md#five-recovered-august-19-stills) with no-clean and paced controls. Verify the seed, scale and exposure visually. This is a diagnostic comparison, not a calibrated classifier.
+
+## Repair snapshots
+
+[palma_snapshot.py](tools/palma_snapshot.py) compares allowlisted observations, not physical outcomes. Choose an existing private output directory and new filenames. The example values are **historical**, not assumed current. Use the comprehensive capture directory containing `before-getprop.txt`, `metadata.json`, `suite-logcat.txt` etc. The two manually supplied identifiers and pre-service VCOM are from the Aug 21 report. The second snapshot is a transcription of the Sept 25 About image. See [sources and interpretation](docs/REPAIR_EVIDENCE.md).
+
+```sh
+python -B tools/palma_snapshot.py --archive PRIVATE_CAPTURE --firmware 2026-06-04_00-21_4.2-rel_0603_095d17272b --epd TCONB-0xd3989a09-en --vcom 2.73 --output PRIVATE/before.json
+python -B tools/palma_snapshot.py --model Palma --android 11 --patch 2024-02-01 --firmware 2026-06-04_00-21_4.2-rel_0603_095d17272b --epd TCONB-0xd3989a09-en --vcom 1.7 --output PRIVATE/after.json
+python -B tools/palma_snapshot.py --compare PRIVATE/before.json PRIVATE/after.json --output PRIVATE/comparison.json
+```
+
+Use `--getprop FILE` or `--log FILE` for individual archived files. Compare only snapshot JSON files. Values are compared literally. Missing fields mean **unknown**, not unchanged; sensor fields use their named sources, not measured panel temperature. Raw kernel values and displayed magnitudes are separate. Check all text for private data before sharing.
+
+**Optional, after permission and the untouched baseline only:** `python -B tools/palma_snapshot.py --serial SERIAL --output PRIVATE/current.json` reads selected properties, size, service names, package versions, installed base APK hash if accessible, thermal HAL status and battery reading. Add only observed `--firmware`, `--epd`, `--vcom` values. It does not install, modify settings, simulate input, clear logs, read device logcat or access protected nodes. Compare with the same `--compare` command using the new file and a fresh output name. Record actual refresh choices separately. Do not use the camera runners to collect a passive baseline.
+
+## 2026-12-26 UTC · changes based on 76b6452
+
+Executed on Windows with JDK 17.0.20, SDK 35, Gradle 8.10.2, cached dependencies. Both debug variants passed `assembleDebug testDebugUnitTest lintDebug` offline, forcing task execution, then again in a fresh copy of just the build inputs and app sources. Used the [verified local AAR setup](ONYX_API_INVENTORY_NOTES.md#offline-build-with-a-local-aar), not online SDK resolution. Five JVM tests passed per variant. Lint: 0 errors, 21 warnings per variant; review the HTML report under `app/build/reports/` before distribution. The API 30 Context display access was replaced with View access. The protected-permission lint suppression applies only to the manifest **removal** of DUMP.
+
+- Packaged checks: 0.5.1 (7), API 26/35, only SYSTEM_ALERT_WINDOW requested, launcher priorities Quick 0 / Diagnostics −10 / Settings −20. Verified SDK class definitions in DEX. No claim of runtime API compatibility.
+- Working checkout APK SHA-256: default `5562471C5F4DD4D3FAA3711AF3D154D13906E13B9347335AAF896A2EF2F0BF87`, local SDK `11123001115C8E39CE956F7A3546B2F91E24DF75F495BEDEA5F1C1AB0D0E9578`. Fresh copy: same default hash; SDK `5C77B0A1BFA4CE051CD941DE981602CC041048E5B75ACC289A797F5E9D19F631`. All 14 unpacked SDK APK entries matched by SHA-256 and both signatures verified with the same certificate. Byte-identical SDK packaging **not** established. Compare the exact installed binary, not a rebuild.
+- Python: 22 host tests including synthetic band, gradient and perspective checks; CLI help, plans, [archived replay, review merge, matrix analysis and frame sampling](docs/FIELD_NOTES.md#offline-reanalysis). Archive vs About: five matches, one different reading, 17 unknown fields. No live ADB, device, emulator, Unix build, distribution or independent panel test. Changed timing, UI selection and cleanup require an authorized pilot.
 
 ## 2026-12-13 · source f8e308b
 

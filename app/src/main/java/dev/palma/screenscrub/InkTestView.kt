@@ -8,6 +8,8 @@ import android.graphics.PorterDuff
 import android.os.SystemClock
 import android.view.View
 
+internal fun bandBoundary(height: Int, index: Int, count: Int): Int = height * index / count
+
 class InkTestView(context: Context) : View(context) {
     enum class Pattern {
         WHITE,
@@ -158,8 +160,8 @@ class InkTestView(context: Context) : View(context) {
         val states = overlayBandStates.ifEmpty { listOf(OverlayBandState.WHITE) }
         states.forEachIndexed { index, state ->
             if (state == OverlayBandState.TRANSPARENT) return@forEachIndexed
-            val top = height * index / states.size
-            val bottom = height * (index + 1) / states.size
+            val top = bandBoundary(height, index, states.size)
+            val bottom = bandBoundary(height, index + 1, states.size)
             paint.color = if (state == OverlayBandState.BLACK) Color.BLACK else Color.WHITE
             canvas.drawRect(0f, top.toFloat(), width.toFloat(), bottom.toFloat(), paint)
         }

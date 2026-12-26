@@ -1,6 +1,6 @@
 # Palma field evidence and corrections
 
-Reconciled 2026-12-13 against archived run manifests, filtered traces, package dumps, APKs, contemporary visual reviews, owner reports and [reconstructed source](PROJECT_HISTORY.md). This preserves what can be shared without the recordings or device dumps. No new panel test or independent rescoring of the footage. Use [evidence handling](../AGENTS.md#evidence-and-privacy) to request a specific run. For current behavior see [status](../IMPLEMENTATION_STATUS.md).
+Historical record reconciled 2026-12-13 against archived traces, APKs, contemporary reviews, owner reports and [reconstructed source](PROJECT_HISTORY.md). The [2026-12-26 reanalysis](#offline-reanalysis) adds replay, frame samples and a [service evidence record](REPAIR_EVIDENCE.md). No new panel test. Request [redacted evidence](../AGENTS.md#evidence-and-privacy) by date and run. For current behavior see [status](../IMPLEMENTATION_STATUS.md).
 
 ## 2026-08-18 to 19 · what cleared
 
@@ -41,6 +41,8 @@ No `state=TRANSPARENT` transitions appeared. Corrective 8 and 9 took about 7.2 s
 
 This invalidates the inference that these recordings proved progressive reveal. It does not show that a production T2 launch falls back to T0. Preserve the original product choice pending verified evidence.
 
+**The following two reproductions describe the old revision only.** For the corrected code use [current checks](../VALIDATION.md#host-checks-and-acceptance). Some old parser entry points have been removed.
+
 **Host reproduction, 2026-12-13 at `f8e308b`.** From `tools/` paste this synthetic case into `python -B`. It printed `T2 []` despite the T0 start. [overlay_record](../tools/palma_next_phase_suite.py) copies the spec. The [corrective validity check](../tools/palma_corrective_overlay_suite.py) examines obstruction and timeout, not the actual presentation. A corrected report should preserve both values and reject this row.
 
 ```python
@@ -58,7 +60,7 @@ print(record["overlayMode"], record["errors"])
 
 ### Timing mismatch
 
-The [short parser](../tools/palma_short_camera_suite.py) takes the first begin and first end independently. Runs 6–16 included a stale end. The [corrective parser](../tools/palma_corrective_overlay_suite.py) has the same assumption even though its recorded windows were positive.
+At `f8e308b` the short parser took the first begin and first end independently. Runs 6–16 included a stale end. The corrective parser made the same assumption even though its recorded windows were positive.
 
 **Host reproduction, 2026-12-13 at `f8e308b`.** From `tools/` run `python -B` and paste this example, ending with a blank line. The synthetic input uses the short run 6 times and a substitute label. Neither parser needs a file, device or private log.
 
@@ -101,6 +103,27 @@ SHA-256 from the private archive. These identify particular binaries including t
 
 ## 2026-09-25 Pacific · after service
 
-The owner reported that the device had been wiped before service, setup looked different and Full Refresh now worked well. The service discussion mentions a motherboard replacement. Screen replacement remains uncertain. A prior screenshot interpretation reported the same firmware and TCON string but a displayed VCOM of 1.7 V versus 2.73 V before service. The original image and service details were not independently verified here. These readings are identification only. **Never change VCOM.**
+The owner reported that Full Refresh worked normally. [Repair evidence and next comparison](REPAIR_EVIDENCE.md) supersedes the earlier unverified screenshot interpretation: BOOX confirmed a motherboard replacement, the September About image shows 1.7 V and the August logs corroborate 2.73 V. Panel replacement and the cause of recovery remain unknown.
 
-The repair, reset and setup are confounded. No specific component, calibration or firmware fix is established. Earlier near-elimination at 100% fully cool front light on older firmware and reduced ghosting in warm sunlight are owner observations. The owner ruled out simple optical masking. Actual panel temperature and waveform choice were not isolated. An affected unit with a visible baseline is needed to test those hypotheses.
+## Offline reanalysis
+
+2026-12-26 UTC, host changes based on `76b6452`. [Checks and commands](../VALIDATION.md). All inputs were pre-service. Preserve the original manifests; the corrections below supersede any conflicting validity flags.
+
+- **Camera replay:** 6 prescreen + 16 short + 10 corrective rows. All six T1/T2 requests started T0. All four short BOOX trials had 15-second seeds. Of the remaining 22, four are paused prescreens and 18 have complete overlay evidence. A passing trace does not resolve obstruction, APK provenance, panel state or video alignment. Short run 6 now measures 5.012 s, not −7.236 s. Corrective countdown logs show generic 2,500 ms slates instead of the intended 1,000 ms; prescreen also logged truncated profile text. Align visually, not by nominal durations.
+- **Video:** samples from the short clip confirm lower-screen obstruction. In the corrective clip, three frames per run (30 total) corroborate the obvious checker residual in run 2 and a weaker banding pattern in 7. For a rough cross-check, sample the green channel in decoded 512 × 910 frames at x = 116 + 5i (56 columns), y = 160 + 4j (144 rows). Mean absolute difference of horizontal neighbors: run 2 at 135–137 s **4.64–4.74**, controls 1 and 10 **0.34–0.41**, duplicate 100 ms trials 3 and 4 **0.34–0.42**, run 7 **0.59–0.71** (8-bit code units). These are within-clip texture readings, not ghosting percentages. No registration or lighting correction; blur, compression and automatic exposure matter. Do not rank close results. The clip cannot rescue 8/9 as T1/T2 evidence.
+- **Comprehensive:** rejoining the 33-run visual review to its manifest reproduced the archived JSON byte for byte. The original video was unavailable for fresh scoring. This validates the join, not the judgments. Five external-camera stills sent to BOOX were recovered separately. Their times match the archived representative holds. See the cross-check below.
+- **Matrices:** 360 archived rows in 12 sets. The analyzer accepted 352, including six additional smoke/inventory rows beyond the published 346. Eight obsolete region rows use the earlier right/bottom schema; use the corrected eight instead. No timeouts, missing completions, crashes/ANRs or automation rejections in the 352 parsed rows. The 220-case report reproduced. This is software evidence, not 352 visual successes.
+
+### Five recovered August 19 stills
+
+The [checker contrast probe](../tools/checker_contrast.py) samples the **app region only**, split into 16 equal-height strips. These are exploratory 8-bit green-channel differences, not percentages. The photograph and the timing sidecar are distinct evidence: the former shows texture; only the latter associates it with a run. Run 12 is the **app** global request, not the BOOX system UI button.
+
+| Run · video seconds | Observed in the still | Median / maximum strip contrast |
+| --- | --- | --- |
+| 1 · 15.0 | Checker with underlying UI content; not a pure reference | 69.84 / 75.92 |
+| 2 · 33.5 | 220 ms control: clean app area; bottom system strip still affected | 0.33 / 0.75 |
+| 3 · 45.5 | 31 ms: multiple strong horizontal bands | 2.75 / 79.25 |
+| 12 · 145.5 | Full-geometry request + wait: strong checker throughout | 81.21 / 83.33 |
+| 13 · 158.5 | Per-step waits: narrower bands still visible | 2.08 / 79.50 |
+
+The **median alone would miss the failure** in 3 and 13. Shifting the entire manual registration by ±3 px along either or both axes kept run 2's maximum below 1 and runs 3, 12 and 13 above 77. Sampling can miss narrow bands. No exposure normalization, unrelated-pattern rejection, blind scoring or repeatability across cameras. A low score is not a clean bill of health; review the full frame. See [method and controls](../VALIDATION.md#checker-stills).

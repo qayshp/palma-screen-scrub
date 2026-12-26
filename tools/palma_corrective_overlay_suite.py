@@ -6,8 +6,6 @@ from __future__ import annotations
 import argparse
 import csv
 import dataclasses
-import datetime as dt
-import hashlib
 import json
 import re
 import subprocess
@@ -15,7 +13,8 @@ import threading
 import time
 from pathlib import Path
 
-from palma_camera_suite import next_phase_overlay_cases
+from palma_camera_suite import next_phase_overlay_cases, verified_apk
+from palma_evidence import read_hierarchy, review_window
 from palma_epd_test import Adb, RunSpec, connected_serials, resolve_adb, run_one
 from palma_next_phase_suite import PACKAGE, foreground_package, now, overlay_record, show_slate
 
@@ -30,7 +29,6 @@ EINK_WISE_RESOURCE_IDS = (
     "com.android.systemui:id/e_ink_app_title",
     "com.android.systemui:id/e_ink_radio_text_view",
 )
-LOG_TIMESTAMP_RE = re.compile(r"^(\d\d-\d\d \d\d:\d\d:\d\d\.\d\d\d)")
 
 
 RUN_DEFINITIONS = (
@@ -92,7 +90,7 @@ RUN_DEFINITIONS = (
     },
     {
         "source": "transparent-t2-16x220-r1",
-        "name": "T2 pipelined progressive transparency — 16 x 220 ms equivalent minimum white dwell",
+        "name": "T2 pipelined progressive transparency — 16 x 220 ms requested white dwell",
         "slate": "16 × 220 MS | T2 PIPELINED TRANSPARENCY | CANDIDATE | DWELL GUARANTEED",
         "role": "CANDIDATE",
         "promotionEligible": "EXPERIMENTAL_REVIEW_REQUIRED",
@@ -127,7 +125,7 @@ def configured_spec(index: int, definition: dict, source: RunSpec) -> RunSpec:
         camera_detail=definition["slate"],
         camera_slate_ms=500,
         camera_precondition_ms=600,
-        camera_baseline_ms=800,
+        camera_baseline_ms=5_000,
     )
 
 
@@ -154,14 +152,12 @@ def format_offset(seconds: float) -> str:
 
 
 def check_eink_wise(adb: Adb, raw_dir: Path, stem: str) -> str:
-    remote = "/sdcard/palma-corrective-eink-wise.xml"
-    dump_result = adb.run("shell", "uiautomator", "dump", remote, check=False, timeout=15)
-    xml = adb.run("exec-out", "cat", remote, check=False, timeout=15)
-    raw_dir.mkdir(parents=True, exist_ok=True)
-    (raw_dir / f"{stem}-dump.txt").write_text(dump_result, encoding="utf-8")
-    (raw_dir / f"{stem}.xml").write_text(xml, encoding="utf-8")
-    if "<hierarchy" not in xml:
+    try:
+        xml = read_hierarchy(adb)
+    except (RuntimeError, ValueError, subprocess.TimeoutExpired, OSError):
         return "UNKNOWN"
+    raw_dir.mkdir(parents=True, exist_ok=True)
+    (raw_dir / f"{stem}.xml").write_text(xml, encoding="utf-8")
     return "PRESENT" if any(resource_id in xml for resource_id in EINK_WISE_RESOURCE_IDS) else "ABSENT"
 
 
@@ -174,20 +170,6 @@ def ensure_eink_wise_absent(adb: Adb, raw_dir: Path, stem: str) -> str:
     return state
 
 
-def parse_log_timestamp(line: str) -> dt.datetime | None:
-    match = LOG_TIMESTAMP_RE.match(line)
-    return dt.datetime.strptime(match.group(1), "%m-%d %H:%M:%S.%f") if match else None
-
-
-def elapsed_between(raw: str, start_text: str, end_text: str) -> float | None:
-    start_line = next((line for line in raw.splitlines() if start_text in line), None)
-    end_line = next((line for line in raw.splitlines() if end_text in line), None)
-    if not start_line or not end_line:
-        return None
-    start = parse_log_timestamp(start_line)
-    end = parse_log_timestamp(end_line)
-    return round((end - start).total_seconds(), 3) if start and end else None
-
 
 def monitor_prescrub(
     adb: Adb,
@@ -196,38 +178,28 @@ def monitor_prescrub(
     result: dict,
     finished: threading.Event,
 ) -> None:
-    needle = f"PRECONDITION_BEGIN hostRunId={host_run_id}"
+    needle = f"PRECONDITION_BEGIN hostRunId={host_run_id} "
     deadline = time.monotonic() + 30
     while not finished.is_set() and time.monotonic() < deadline:
         raw = adb.run("logcat", "-b", "all", "-d", "-v", "threadtime", check=False)
         if needle in raw:
+            if f"PRECONDITION_END hostRunId={host_run_id} " in raw:
+                return
             result["state"] = check_eink_wise(adb, raw_dir, f"{host_run_id}-prescrub")
+            if finished.is_set():
+                result["state"] = "UNKNOWN"
+                return
+            refreshed = adb.run("logcat", "-b", "all", "-d", "-v", "threadtime", check=False)
+            if finished.is_set() or needle not in refreshed or f"PRECONDITION_END hostRunId={host_run_id} " in refreshed:
+                result["state"] = "UNKNOWN"
             result["checkedAt"] = now()
-            if result["state"] != "ABSENT":
+            if not finished.is_set() and result["state"] != "ABSENT":
                 adb.run("shell", "am", "force-stop", PACKAGE, check=False)
             return
         time.sleep(0.1)
     result["state"] = "UNKNOWN"
     result["checkedAt"] = now()
 
-
-def actual_quiet_window(raw: str, suite_start: dt.datetime, run: int, name: str, role: str, validity: str) -> dict:
-    begin_line = next(line for line in raw.splitlines() if "QUIET_HOLD_BEGIN" in line)
-    end_line = next(line for line in raw.splitlines() if "QUIET_HOLD_END" in line)
-    begin = parse_log_timestamp(begin_line)
-    end = parse_log_timestamp(end_line)
-    if begin is None or end is None:
-        raise RuntimeError(f"missing evaluation hold timestamps for run {run}")
-    suite_naive = suite_start.replace(tzinfo=None, year=begin.year)
-    return {
-        "run": run,
-        "testName": name,
-        "startSeconds": (begin - suite_naive).total_seconds(),
-        "endSeconds": (end - suite_naive).total_seconds(),
-        "expectedRole": role,
-        "validity": validity,
-        "basis": "captured device log timestamps",
-    }
 
 
 def planned_records() -> list[dict]:
@@ -246,8 +218,10 @@ def planned_records() -> list[dict]:
                 "foregroundPackage": None,
                 "eink_wise_preseed": "UNKNOWN",
                 "eink_wise_prescrub": "UNKNOWN",
-                "run_validity": "OTHER_INVALID",
+                "run_validity": "PENDING_EXECUTION",
                 "overlayMode": spec.overlay_presentation.upper(),
+                "requestedPresentation": spec.overlay_presentation,
+                "observedPresentation": None,
                 "bandCount": spec.bands,
                 "direction": "bottom-to-top" if spec.bottom_to_top else "top-to-bottom",
                 "duplicateCount": spec.duplicates,
@@ -259,7 +233,7 @@ def planned_records() -> list[dict]:
                 "softwareErrors": [],
                 "expectedRole": definition["role"],
                 "promotionEligible": definition["promotionEligible"],
-                "physical_result": "PENDING_CAMERA",
+                "physical_result": "PLANNED_NOT_RUN",
             }
         )
     return records
@@ -293,7 +267,7 @@ def write_outputs(output_dir: Path, records: list[dict], windows: list[dict], me
     fields = [
         "run", "testName", "expectedRole", "promotionEligible", "eink_wise_preseed", "eink_wise_prescrub",
         "run_validity", "overlayMode", "bandCount", "direction", "duplicateCount", "phaseTiming",
-        "actualElapsedScrubTime", "physical_result",
+        "actualElapsedScrubTime", "physical_result", "requestedPresentation", "observedPresentation", "softwareErrors",
     ]
     with (output_dir / "CORRECTIVE_CAMERA_MANIFEST.csv").open("w", newline="", encoding="utf-8") as handle:
         writer = csv.DictWriter(handle, fieldnames=fields, extrasaction="ignore")
@@ -308,12 +282,13 @@ def write_outputs(output_dir: Path, records: list[dict], windows: list[dict], me
         f"- Estimated programmed duration: `{format_offset(metadata['estimatedDurationSeconds'])}`",
         "- This suite does not alter the production Quick Scrub default.",
         "",
-        "| Run | Test | Role | E-Ink Wise preseed | E-Ink Wise prescrub | Validity | Promotion |",
-        "| ---: | --- | --- | --- | --- | --- | --- |",
+        "| Run | Test | Requested | Observed | Role | E-Ink Wise preseed | E-Ink Wise prescrub | Validity | Promotion |",
+        "| ---: | --- | --- | --- | --- | --- | --- | --- | --- |",
     ]
     for record in records:
         manifest_rows.append(
-            f"| {record['run']} | {record['testName']} | {record['expectedRole']} | {record['eink_wise_preseed']} | "
+            f"| {record['run']} | {record['testName']} | {record['overlayMode']} | "
+            f"{record.get('observedPresentation', '')} | {record['expectedRole']} | {record['eink_wise_preseed']} | "
             f"{record['eink_wise_prescrub']} | {record['run_validity']} | {record['promotionEligible']} |"
         )
     (output_dir / "CORRECTIVE_CAMERA_MANIFEST.md").write_text("\n".join(manifest_rows) + "\n", encoding="utf-8")
@@ -324,7 +299,7 @@ def write_outputs(output_dir: Path, records: list[dict], windows: list[dict], me
         f"- Preset: `{PRESET}`",
         f"- Status: `{metadata['status']}`",
         f"- Estimated programmed duration: `{format_offset(metadata['estimatedDurationSeconds'])}`",
-        "- Review only the ten final four-second evaluation windows.",
+        "- Review only valid four-second windows after aligning visible slates. Planned offsets are not results.",
         "",
         "| Run | Test | Hold start | Hold end | Role | Validity | Basis |",
         "| ---: | --- | ---: | ---: | --- | --- | --- |",
@@ -357,7 +332,7 @@ def execute(args: argparse.Namespace, output_dir: Path) -> int:
     runs_dir.mkdir(parents=True, exist_ok=True)
     raw_dir.mkdir(parents=True, exist_ok=True)
     initial_component = current_foreground_component(adb)
-    apk_path = Path(__file__).resolve().parents[1] / "app" / "build" / "outputs" / "apk" / "debug" / "app-debug.apk"
+    apk_hash = verified_apk(adb)
     metadata = {
         "preset": PRESET,
         "status": "RUNNING",
@@ -366,14 +341,13 @@ def execute(args: argparse.Namespace, output_dir: Path) -> int:
         "totalRuns": TOTAL_RUNS,
         "estimatedDurationSeconds": estimated_duration_seconds(),
         "evaluationHoldSeconds": EVALUATION_HOLD_MS / 1_000,
-        "appImplementationModified": False,
         "productionDefaultModified": False,
-        "apkSha256": hashlib.sha256(apk_path.read_bytes()).hexdigest().upper(),
+        "apkSha256": apk_hash,
         "initialForegroundComponent": initial_component,
     }
     records: list[dict] = []
     windows: list[dict] = []
-    suite_start = dt.datetime.now()
+    suite_start = time.monotonic()
     log_handle = (camera_dir / "logcat.txt").open("w", encoding="utf-8")
     collector = subprocess.Popen(
         [str(adb_path), "-s", serial, "logcat", "-b", "all", "-v", "threadtime"],
@@ -401,6 +375,8 @@ def execute(args: argparse.Namespace, output_dir: Path) -> int:
                 record.update(
                     {
                         "hostStart": now(),
+                        "promotionEligible": False,
+                        "physical_result": "INVALID",
                         "hostEnd": now(),
                         "eink_wise_preseed": preseed,
                         "run_validity": "INVALID_EINK_WISE_VISIBLE" if preseed == "PRESENT" else "OTHER_INVALID",
@@ -424,20 +400,22 @@ def execute(args: argparse.Namespace, output_dir: Path) -> int:
                 daemon=True,
             )
             monitor.start()
-            parsed = run_one(adb, spec, index, runs_dir)
-            monitor_finished.set()
-            monitor.join(timeout=3)
+            try:
+                parsed = run_one(adb, spec, index, runs_dir)
+            finally:
+                monitor_finished.set()
+                monitor.join()
             prescrub = monitor_result["state"]
+            record = overlay_record(spec, parsed, index)
             validity = (
                 "VALID"
-                if preseed == "ABSENT" and prescrub == "ABSENT" and not parsed.get("timedOut")
+                if preseed == "ABSENT" and prescrub == "ABSENT" and not record["errors"]
                 else "INVALID_EINK_WISE_VISIBLE"
                 if "PRESENT" in {preseed, prescrub}
                 else "OTHER_INVALID"
             )
             raw_path = runs_dir / f"{index:03d}-{spec.label}-raw-logcat.txt"
             raw = raw_path.read_text(encoding="utf-8", errors="replace")
-            record = overlay_record(spec, parsed, index)
             record.update(
                 {
                     "testName": definition["name"],
@@ -449,24 +427,29 @@ def execute(args: argparse.Namespace, output_dir: Path) -> int:
                     "eink_wise_preseed": preseed,
                     "eink_wise_prescrub": prescrub,
                     "run_validity": validity,
-                    "actualElapsedScrubTime": elapsed_between(raw, "PRECONDITION_END", "QUIET_HOLD_BEGIN"),
+                    "actualElapsedScrubTime": parsed.get("preconditionEndToHoldSeconds"),
                     "surfaceFlinger": parsed.get("surfaceFlinger", []),
                     "sdm": parsed.get("sdmDuringRun", []),
                     "tconEvidence": [line for line in raw.splitlines() if "TCON" in line or "EBC" in line],
-                    "softwareErrors": [value for value in (parsed.get("automationRejected"), "timed out" if parsed.get("timedOut") else None) if value],
+                    "softwareErrors": record["errors"],
                     "expectedRole": definition["role"],
-                    "promotionEligible": definition["promotionEligible"],
-                    "physical_result": "PENDING_CAMERA",
+                    "promotionEligible": validity == "VALID" and definition["promotionEligible"],
+                    "physical_result": "PENDING_CAMERA" if validity == "VALID" else "INVALID",
                 }
             )
             records.append(record)
-            if "QUIET_HOLD_BEGIN" in raw and "QUIET_HOLD_END" in raw:
-                windows.append(actual_quiet_window(raw, suite_start, index, definition["name"], definition["role"], validity))
-            if validity != "VALID":
+            record["physicalResult"] = record["physical_result"]
+            if validity == "VALID":
+                windows.append({
+                    **review_window(parsed, suite_start),
+                    "run": index, "testName": definition["name"], "expectedRole": definition["role"],
+                    "validity": validity,
+                })
+            else:
                 adb.run("shell", "am", "force-stop", PACKAGE, check=False)
                 ensure_eink_wise_absent(adb, raw_dir, f"run-{index:02d}-invalid-restore")
             write_outputs(output_dir, records, windows, metadata)
-        metadata["status"] = "COMPLETE_PENDING_CAMERA_REVIEW"
+        metadata["status"] = "COMPLETE_PENDING_CAMERA_REVIEW" if len(windows) == TOTAL_RUNS else "HAS_INVALID_RUNS"
         show_slate(
             adb,
             TOTAL_RUNS + 1,
@@ -502,7 +485,7 @@ def execute(args: argparse.Namespace, output_dir: Path) -> int:
         if restoration_errors:
             metadata["status"] = "COMPLETE_WITH_RESTORATION_ERRORS"
         write_outputs(output_dir, records, windows, metadata)
-    return 1 if restoration_errors else 0
+    return 1 if restoration_errors or len(windows) != TOTAL_RUNS else 0
 
 
 def main() -> int:
@@ -514,6 +497,8 @@ def main() -> int:
     parser.add_argument("--serial")
     args = parser.parse_args()
     output_dir = args.output.resolve()
+    if output_dir.exists() and any(output_dir.iterdir()):
+        raise RuntimeError("use an empty output directory to preserve prior evidence")
     metadata = {
         "preset": PRESET,
         "status": "PLANNED_NOT_RUN",
@@ -522,7 +507,6 @@ def main() -> int:
         "estimatedDurationSeconds": estimated_duration_seconds(),
         "evaluationHoldSeconds": EVALUATION_HOLD_MS / 1_000,
         "executionGate": "explicit user recording confirmation required",
-        "appImplementationModified": False,
         "productionDefaultModified": False,
     }
     write_outputs(output_dir, planned_records(), planned_windows(), metadata)

@@ -378,17 +378,18 @@ class MainActivity : Activity() {
         cameraSlateMs = intent.getLongExtra(EXTRA_CAMERA_SLATE_MS, 2_500L).coerceIn(500L, 30_000L)
         cameraPreconditionMs = intent.getLongExtra(EXTRA_CAMERA_PRECONDITION_MS, 600L).coerceIn(100L, 5_000L)
         cameraBaselineMs = intent.getLongExtra(EXTRA_CAMERA_BASELINE_MS, 800L).coerceIn(100L, 5_000L)
+        val requestedQuietMs = intent.getLongExtra(EXTRA_QUIET_MS, 1_000L)
         val config = ScrubConfig(
             bandCount = intent.getIntExtra(EXTRA_BANDS, 16),
             blackDwellMs = intent.getLongExtra(EXTRA_BLACK_MS, 50L),
             whiteDwellMs = intent.getLongExtra(EXTRA_WHITE_MS, 50L),
             safetyDelayMs = intent.getLongExtra(EXTRA_SAFETY_MS, 0L),
             finalSettleMs = intent.getLongExtra(EXTRA_SETTLE_MS, 500L),
-            diagnosticQuietHoldMs = intent.getLongExtra(EXTRA_QUIET_MS, 1_000L),
+            diagnosticQuietHoldMs = requestedQuietMs,
             repeatCount = intent.getIntExtra(EXTRA_REPEATS, 1),
             duplicateSubmissions = intent.getIntExtra(EXTRA_DUPLICATES, 1),
             bottomToTop = intent.getBooleanExtra(EXTRA_BOTTOM_TO_TOP, false),
-        ).sanitized()
+        ).sanitized().forAutomation(experiment, requestedQuietMs)
         val overlayPresentation = OverlayScrubController.PresentationMode.fromWireValue(
             intent.getStringExtra(EXTRA_OVERLAY_PRESENTATION),
         )
@@ -404,18 +405,19 @@ class MainActivity : Activity() {
             return
         }
         testView.post {
-            if (cameraMode && experiment != "camera-slate") {
-                runCameraPrelude(experiment, config)
-            } else {
-                runAutomationExperiment(experiment, config, overlayPresentation)
-            }
+            dispatchAutomation(
+                cameraMode && experiment != "camera-slate",
+                overlayPresentation,
+                prelude = { resume -> runCameraPrelude(experiment, config, resume) },
+                execute = { mode -> runAutomationExperiment(experiment, config, mode) },
+            )
         }
     }
 
     private fun runAutomationExperiment(
         experiment: String,
         config: ScrubConfig,
-        overlayPresentation: OverlayScrubController.PresentationMode = OverlayScrubController.PresentationMode.T0_OPAQUE,
+        overlayPresentation: OverlayScrubController.PresentationMode,
     ) {
         val source = "automation:$automationHostRunId"
         when (experiment) {
@@ -488,7 +490,7 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun runCameraPrelude(experiment: String, config: ScrubConfig) {
+    private fun runCameraPrelude(experiment: String, config: ScrubConfig, resume: () -> Unit) {
         val runNumber = if (cameraRunTotal > 0) "$cameraRunIndex / $cameraRunTotal" else cameraRunIndex.toString()
         val detail = intent.getStringExtra(EXTRA_CAMERA_DETAIL)?.take(120).orEmpty().ifBlank { config.summary() }
         val title = intent.getStringExtra(EXTRA_CAMERA_TITLE)?.take(60).orEmpty().ifBlank { "RUN $runNumber" }
@@ -529,7 +531,7 @@ class MainActivity : Activity() {
                     else -> {
                         DiagnosticLog.event("I", "CAMERA", "PRECONDITION_END hostRunId=$automationHostRunId framebuffer=solid-white")
                         activeSequence = null
-                        runAutomationExperiment(experiment, config)
+                        resume()
                     }
                 }
             }
@@ -1359,7 +1361,7 @@ class MainActivity : Activity() {
 
     private fun diagnosticGeometry(signature: String, requestedRectangle: String, updateMode: String): String {
         val root = testView.rootView
-        val displayMode = display?.mode
+        val displayMode = root.display?.mode
         val physical = if (displayMode == null) "unavailable" else "${displayMode.physicalWidth}x${displayMode.physicalHeight}"
         val insetsText = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             val insets = root.rootWindowInsets?.getInsets(WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars())

@@ -1,11 +1,11 @@
 # BOOX Feedback draft: Full Refresh does not clear blank physical regions
 
-> Historical draft describing the affected unit **before service**. The [later owner report](docs/FIELD_NOTES.md) says Full Refresh worked after repair. Confirm a fresh reproduction and current identifiers before adapting this report. No submission is implied.
+> Historical draft describing the affected unit **before service**. The [service record and owner follow-up](docs/REPAIR_EVIDENCE.md) document improved Full Refresh after repair. Confirm a fresh reproduction and current identifiers before adapting this report. No submission is implied.
 
 **Device:** first-generation BOOX Palma  
 **Firmware:** `2026-06-04_00-21_4.2-rel_0603_095d17272b`  
 **OnyxEpd:** `TCONB-0xd3989a09-en`  
-**Observed VCOM:** `2.73 V` (reported for identification only; never changed)
+**Observed VCOM:** `2.73 V` (pre-service reading only; the app never adjusts this)
 
 ## Summary
 

@@ -7,7 +7,6 @@ import argparse
 import csv
 import dataclasses
 import datetime as dt
-import hashlib
 import json
 import re
 import subprocess
@@ -16,8 +15,9 @@ import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from palma_camera_suite import next_phase_overlay_cases
-from palma_epd_test import Adb, RunSpec, connected_serials, resolve_adb, run_one
+from palma_camera_suite import next_phase_overlay_cases, verified_apk
+from palma_evidence import read_hierarchy, seed_errors
+from palma_epd_test import Adb, RunSpec, connected_serials, remote_shell_quote, resolve_adb, run_one
 
 
 PACKAGE = "dev.palma.screenscrub"
@@ -32,6 +32,7 @@ DISPLAY_FILTER = re.compile(
     re.IGNORECASE,
 )
 REFRESH_MODES = {"Regal", "HD", "Speed"}
+SEED_MS = 40_000
 
 
 def now() -> str:
@@ -54,16 +55,17 @@ class BooxUi:
         if not match:
             raise RuntimeError(f"cannot resolve display size: {size}")
         self.width, self.height = map(int, match.groups())
+        if (self.width, self.height) != (824, 1648) or "Override size" in size:
+            raise RuntimeError("unverified BOOX navigation layout")
         self.panel_x = round(self.width * 548 / 824)
         self.refresh_x = round(self.width * 686 / 824)
         self.nav_y = round(self.height * 1600 / 1648)
 
     def dump(self, stem: str) -> tuple[ET.Element, Path]:
-        remote = "/sdcard/palma-next-phase-ui.xml"
         path = self.raw_dir / f"{stem}.xml"
-        self.adb.run("shell", "uiautomator", "dump", remote, check=False, timeout=15)
-        self.adb.run("pull", remote, str(path), timeout=15)
-        return ET.parse(path).getroot(), path
+        xml = read_hierarchy(self.adb)
+        path.write_text(xml, encoding="utf-8")
+        return ET.fromstring(xml), path
 
     @staticmethod
     def panel_state(root: ET.Element) -> dict:
@@ -84,6 +86,8 @@ class BooxUi:
             ancestor = parent.get(node)
             while ancestor is not None:
                 if ancestor.attrib.get("selected") == "true":
+                    if selected:
+                        raise RuntimeError("ambiguous BOOX mode selection")
                     selected = text
                     break
                 ancestor = parent.get(ancestor)
@@ -97,12 +101,14 @@ class BooxUi:
             time.sleep(1.2)
             root, path = self.dump(f"{stem}-panel")
             state = self.panel_state(root)
-        if not state["title"]:
-            raise RuntimeError("BOOX E-Ink panel did not open at the previously verified navigation control")
+        if state["title"] not in ("Microsoft Launcher", "Settings") or state["selected"] not in REFRESH_MODES:
+            raise RuntimeError("unknown BOOX panel or selection")
         return root, state, path
 
-    def select_mode(self, mode: str, stem: str) -> dict:
+    def select_mode(self, mode: str, stem: str, title: str = "Microsoft Launcher") -> dict:
         root, before, before_path = self.ensure_panel(stem)
+        if before["title"] != title:
+            raise RuntimeError("unexpected BOOX panel target")
         if mode not in before["modes"]:
             raise RuntimeError(f"mode {mode!r} unavailable for {before['title']!r}: {before['modes']}")
         if before["selected"] != mode:
@@ -123,7 +129,7 @@ class BooxUi:
             time.sleep(1.5)
         after_root, after_path = self.dump(f"{stem}-verified")
         after = self.panel_state(after_root)
-        if after["selected"] != mode:
+        if after["title"] != title or after["selected"] != mode:
             raise RuntimeError(f"BOOX mode selection did not verify: requested={mode}, observed={after}")
         return {
             "before": before,
@@ -138,7 +144,62 @@ class BooxUi:
         marker = f"BOOX_FULL_REFRESH mode={mode} pass={pass_index}/3 host={host} device={device}"
         self.adb.run("shell", "log", "-t", "PalmaHostMarker", marker)
         self.adb.run("shell", "input", "tap", str(self.refresh_x), str(self.nav_y))
-        return {"pass": pass_index, "hostTap": host, "deviceTap": device, "marker": marker}
+        return {"pass": pass_index, "afterTapMonotonic": time.monotonic(), "hostTap": host, "deviceTap": device, "marker": marker}
+
+
+def capture_modes(adb, ui):
+    initial = {"foreground": foreground_package(adb)}
+    for key, component, title in (("launcher", LAUNCHER, "Microsoft Launcher"), ("settings", SETTINGS, "Settings")):
+        adb.run("shell", "am", "start", "-W", "-n", component)
+        _, state, _ = ui.ensure_panel(f"preflight-{key}")
+        adb.run("shell", "input", "keyevent", "BACK")
+        if state["title"] != title:
+            raise RuntimeError("cannot verify initial refresh modes")
+        initial[key] = state["selected"]
+    return initial
+
+
+def restore_modes(adb, ui, initial):
+    errors = []
+    for key, component, title in (("launcher", LAUNCHER, "Microsoft Launcher"), ("settings", SETTINGS, "Settings")):
+        try:
+            adb.run("shell", "am", "start", "-W", "-n", component)
+            ui.select_mode(initial[key], f"restore-{key}", title)
+            adb.run("shell", "input", "keyevent", "BACK")
+        except Exception as error:
+            errors.append(f"{key}: {error}")
+    return errors
+
+
+def run_seed_trial(adb, ui, mode, host_run_id, holds, stem):
+    adb.run("logcat", "-b", "all", "-c")
+    started = time.monotonic()
+    launch = launch_automation(adb, "overlay-seed-hold", host_run_id, [
+        "--el", "quietMs", str(SEED_MS), "--el", "cameraPreconditionMs", "600",
+        "--es", "overlayPresentation", "t0",
+    ])
+    initial = wait_for_log(adb, "SEED_WHITE_HOLD_BEGIN", 12)
+    if f"SEED_WHITE_HOLD_BEGIN durationMs={SEED_MS}" not in initial or f"hostRunId={host_run_id} " not in initial:
+        raise RuntimeError("unexpected seed duration or host; check installed build")
+    resumed = foreground_package(adb)
+    if resumed != LAUNCHER.split("/")[0]:
+        raise RuntimeError("unexpected foreground during seed")
+    selection = ui.select_mode(mode, stem)
+    adb.run("shell", "input", "keyevent", "BACK")
+    time.sleep(2.0)
+    root, _ = ui.dump(f"{stem}-closed")
+    state = ui.panel_state(root)
+    if state["title"] or state["modes"] or foreground_package(adb) != resumed:
+        raise RuntimeError("cannot verify unobstructed launcher")
+    refreshes = []
+    for number, hold in enumerate(holds, 1):
+        if time.monotonic() - started + sum(holds[number - 1:]) + 2 > SEED_MS / 1000:
+            raise RuntimeError("insufficient remaining seed time")
+        refreshes.append(ui.full_refresh(mode, number))
+        time.sleep(hold)
+        adb.run("shell", "log", "-t", "PalmaHostMarker", f"SEED_EVALUATION_END_{host_run_id}_{number}")
+    raw = wait_for_log(adb, f"AUTOMATION_END hostRunId={host_run_id} ", SEED_MS / 1000 + 5)
+    return launch, resumed, selection, refreshes, raw
 
 
 def wait_for_log(adb: Adb, needle: str, timeout: float) -> str:
@@ -162,8 +223,14 @@ def launch_automation(adb: Adb, experiment: str, host_run_id: str, extras: list[
     return adb.run(*command, check=False, timeout=30)
 
 
+def sync_camera(adb):
+    host = f"camera-sync-{time.monotonic_ns()}"
+    launch_automation(adb, "camera-sync", host, ["--el", "blackMs", "1000", "--el", "whiteMs", "1000"])
+    wait_for_log(adb, f"AUTOMATION_END hostRunId={host} result=camera synchronization complete", 15)
+
+
 def show_slate(adb: Adb, index: int, total: int, title: str, detail: str, duration_ms: int = 2_500) -> None:
-    host_run_id = f"slate-{index:03d}"
+    host_run_id = f"slate-{index:03d}-{time.monotonic_ns()}"
     launch_automation(
         adb,
         "camera-slate",
@@ -172,13 +239,16 @@ def show_slate(adb: Adb, index: int, total: int, title: str, detail: str, durati
             "--ez", "cameraMode", "true",
             "--ei", "cameraIndex", str(index),
             "--ei", "cameraTotal", str(total),
-            "--es", "cameraProfile", "PALMA NEXT-PHASE CAMERA SUITE",
-            "--es", "cameraTitle", title,
-            "--es", "cameraDetail", detail,
+            "--es", "cameraProfile", remote_shell_quote("PALMA NEXT-PHASE CAMERA SUITE"),
+            "--es", "cameraTitle", remote_shell_quote(title),
+            "--es", "cameraDetail", remote_shell_quote(detail),
             "--el", "cameraSlateMs", str(duration_ms),
         ],
     )
-    wait_for_log(adb, f"AUTOMATION_END hostRunId={host_run_id}", duration_ms / 1000 + 8)
+    raw = wait_for_log(adb, f"AUTOMATION_END hostRunId={host_run_id} ", duration_ms / 1000 + 8)
+    expected = f"CAMERA_SLATE_BEGIN hostRunId={host_run_id} title={title[:40]} durationMs={duration_ms}"
+    if raw.count(expected) != 1:
+        raise RuntimeError("unverified camera slate title or duration")
 
 
 def capture_temperature(adb: Adb) -> dict:
@@ -235,36 +305,17 @@ def run_regal_trial(
         f"RUN {index:03d} / {total:03d}",
         f"REGAL PHYSICAL TEST | MODE {mode.upper()} | TRIAL {block}/2 | 3 FULL REFRESHES",
     )
-    adb.run("logcat", "-b", "all", "-c", check=False)
     host_start = now()
     device_start = adb.run("shell", "date", "+%Y-%m-%dT%H:%M:%S%z").strip()
     temperature = capture_temperature(adb)
     adb.run("shell", "am", "start", "-W", "-n", LAUNCHER)
     time.sleep(1.0)
     host_run_id = f"r{index:03d}-{label}"
-    launch_output = launch_automation(
-        adb,
-        "overlay-seed-hold",
-        host_run_id,
-        [
-            "--ei", "bands", "16",
-            "--el", "blackMs", "220",
-            "--el", "whiteMs", "220",
-            "--el", "quietMs", "26000",
-            "--el", "cameraPreconditionMs", "600",
-            "--es", "overlayPresentation", "t0",
-        ],
+    holds = (5.0, 5.0, 5.0)
+    launch_output, resumed, selection, refreshes, raw = run_seed_trial(
+        adb, ui, mode, host_run_id, holds, f"run-{index:03d}-{mode.lower()}",
     )
-    wait_for_log(adb, "SEED_WHITE_HOLD_BEGIN", 12)
-    resumed = foreground_package(adb)
-    selection = ui.select_mode(mode, f"run-{index:03d}-{mode.lower()}")
-    time.sleep(2.0)
-    refreshes = []
-    for pass_index in range(1, 4):
-        refreshes.append(ui.full_refresh(mode, pass_index))
-        time.sleep(5.0)
-    wait_for_log(adb, f"AUTOMATION_END hostRunId={host_run_id}", 12)
-    raw = adb.run("logcat", "-b", "all", "-d", "-v", "threadtime", check=False)
+    errors = seed_errors(raw, host_run_id, mode, holds, SEED_MS)
     parsed = parse_display_events(raw)
     host_end = now()
     device_end = adb.run("shell", "date", "+%Y-%m-%dT%H:%M:%S%z").strip()
@@ -297,16 +348,22 @@ def run_regal_trial(
         "bandCount": None,
         "direction": None,
         "duplicateCount": None,
-        "phaseTiming": "checker 600 ms; inverse 600 ms; white hold 26000 ms",
+        "phaseTiming": f"checker 600 ms; inverse 600 ms; white hold {SEED_MS} ms",
         "actualElapsedDuration": None,
-        "errors": [],
-        "physicalResult": "PENDING_CAMERA",
+        "errors": errors,
+        "physicalResult": "INVALID" if errors else "PENDING_CAMERA",
     }
     (run_dir / f"{stem}.json").write_text(json.dumps(record, indent=2), encoding="utf-8")
     return record
 
 
 def overlay_record(spec: RunSpec, parsed: dict, index: int) -> dict:
+    errors = list(parsed.get("validationErrors", ["missing validation"]))
+    for key in ("timedOut", "fatalOrAnr", "automationRejected"):
+        if parsed.get(key):
+            errors.append(key)
+    if not parsed.get("automationEnd") or parsed.get("observedPresentation") != spec.overlay_presentation:
+        errors.append("missing completion or presentation mismatch")
     return {
         "run": index,
         "section": "B_FAST_OVERLAY" if index <= 31 else "C_PROGRESSIVE_TRANSPARENCY",
@@ -331,13 +388,15 @@ def overlay_record(spec: RunSpec, parsed: dict, index: int) -> dict:
         "marker": [event["marker"] for event in parsed.get("surfaceFlinger", [])],
         "tconCommand": [],
         "overlayMode": spec.overlay_presentation.upper(),
+        "requestedPresentation": spec.overlay_presentation,
+        "observedPresentation": parsed.get("observedPresentation"),
         "bandCount": spec.bands,
         "direction": "bottom-to-top" if spec.bottom_to_top else "top-to-bottom",
         "duplicateCount": spec.duplicates,
         "phaseTiming": {"blackMs": spec.black_ms, "whiteMs": spec.white_ms},
         "actualElapsedDuration": parsed.get("hostDurationSeconds"),
-        "errors": [value for value in (parsed.get("automationRejected"),) if value],
-        "physicalResult": "PENDING_CAMERA",
+        "errors": errors,
+        "physicalResult": "INVALID" if errors else "PENDING_CAMERA",
     }
 
 
@@ -352,19 +411,19 @@ def planned_records() -> list[dict]:
                     "section": "A_REGAL_HD_SPEED",
                     "testName": f"regal-block{block}-{trial_in_block}-{mode.lower()}",
                     "parameters": {"mode": mode, "trialBlock": block, "orderInBlock": trial_in_block, "refreshPasses": 3},
-                    "booxSelectedMode": mode,
+                    "booxSelectedMode": None,
                     "overlayMode": "T0 seed hold",
                     "bandCount": None,
                     "direction": None,
                     "duplicateCount": None,
-                    "phaseTiming": "checker 600 ms; inverse 600 ms; white hold 26000 ms",
+                    "phaseTiming": f"checker 600 ms; inverse 600 ms; white hold {SEED_MS} ms",
                     "waveform": [],
                     "updateMode": [],
                     "flags": [],
                     "rectangle": [],
                     "marker": [],
                     "tconCommand": [],
-                    "physicalResult": "PENDING_CAMERA",
+                    "physicalResult": "PLANNED_NOT_RUN",
                 }
             )
             index += 1
@@ -377,6 +436,8 @@ def planned_records() -> list[dict]:
                 "parameters": dataclasses.asdict(spec),
                 "booxSelectedMode": "unchanged",
                 "overlayMode": spec.overlay_presentation.upper(),
+                "requestedPresentation": spec.overlay_presentation,
+                "observedPresentation": None,
                 "bandCount": spec.bands,
                 "direction": "bottom-to-top" if spec.bottom_to_top else "top-to-bottom",
                 "duplicateCount": spec.duplicates,
@@ -387,7 +448,7 @@ def planned_records() -> list[dict]:
                 "rectangle": [],
                 "marker": [],
                 "tconCommand": [],
-                "physicalResult": "PENDING_CAMERA",
+                "physicalResult": "PLANNED_NOT_RUN",
             }
         )
         index += 1
@@ -396,7 +457,7 @@ def planned_records() -> list[dict]:
 
 def write_manifests(output_dir: Path, records: list[dict], metadata: dict) -> None:
     (output_dir / "camera_manifest.json").write_text(json.dumps({"metadata": metadata, "runs": records}, indent=2), encoding="utf-8")
-    fields = ["run", "section", "testName", "overlayMode", "bandCount", "direction", "duplicateCount", "phaseTiming", "booxSelectedMode", "waveform", "updateMode", "flags", "rectangle", "marker", "tconCommand", "physicalResult"]
+    fields = ["run", "section", "testName", "overlayMode", "bandCount", "direction", "duplicateCount", "phaseTiming", "booxSelectedMode", "waveform", "updateMode", "flags", "rectangle", "marker", "tconCommand", "physicalResult", "requestedPresentation", "observedPresentation", "errors"]
     with (output_dir / "camera_manifest.csv").open("w", newline="", encoding="utf-8") as handle:
         writer = csv.DictWriter(handle, fieldnames=fields, extrasaction="ignore")
         writer.writeheader()
@@ -405,15 +466,16 @@ def write_manifests(output_dir: Path, records: list[dict], metadata: dict) -> No
     rows = [
         "# Palma next-phase camera manifest",
         "",
-        "Physical results remain `PENDING_CAMERA` until the external video is reviewed.",
+        "Only executed, software-valid rows are eligible for external camera review.",
         "",
-        "| Run | Section | Test | BOOX mode | Overlay | Parameters | Physical result |",
-        "| ---: | --- | --- | --- | --- | --- | --- |",
+        "| Run | Section | Test | BOOX mode | Requested | Observed | Parameters | Physical result |",
+        "| ---: | --- | --- | --- | --- | --- | --- | --- |",
     ]
     for record in records:
         rows.append(
             f"| {record['run']:03d} | {record['section']} | {record['testName']} | "
             f"{record.get('booxSelectedMode', '')} | {record.get('overlayMode', '')} | "
+            f"{record.get('observedPresentation', '')} | "
             f"`{json.dumps(record.get('parameters', {}), separators=(',', ':'))}` | {record['physicalResult']} |"
         )
     (output_dir / "camera_manifest.md").write_text("\n".join(rows) + "\n", encoding="utf-8")
@@ -433,31 +495,21 @@ def main() -> int:
         raise RuntimeError(f"expected the connected Palma, found {serials}")
     adb = Adb(adb_path, serial)
     output_dir = args.output.resolve()
+    if output_dir.exists() and any(output_dir.iterdir()):
+        raise RuntimeError("use an empty output directory to preserve prior evidence")
     camera_dir = output_dir / "camera"
     runs_dir = camera_dir / "runs"
     raw_dir = output_dir / "software-analysis" / "raw"
     runs_dir.mkdir(parents=True, exist_ok=True)
     raw_dir.mkdir(parents=True, exist_ok=True)
     ui = BooxUi(adb, raw_dir)
-    initial = {
-        "foreground": foreground_package(adb),
-        "launcher": None,
-        "settings": None,
-    }
     total = 43
     records: list[dict] = []
     metadata = {"startedAt": now(), "serial": serial, "totalRuns": total, "physicalEvidence": "EXTERNAL CAMERA REQUIRED"}
-    apk_path = Path(__file__).resolve().parents[1] / "app" / "build" / "outputs" / "apk" / "debug" / "app-debug.apk"
-    metadata["apkSha256"] = hashlib.sha256(apk_path.read_bytes()).hexdigest().upper()
+    apk_hash = verified_apk(adb)
+    metadata["apkSha256"] = apk_hash
 
-    adb.run("shell", "am", "start", "-W", "-n", LAUNCHER)
-    _, launcher_state, _ = ui.ensure_panel("suite-preflight-launcher")
-    initial["launcher"] = launcher_state["selected"]
-    adb.run("shell", "input", "keyevent", "BACK", check=False)
-    adb.run("shell", "am", "start", "-W", "-n", SETTINGS)
-    _, settings_state, _ = ui.ensure_panel("suite-preflight-settings")
-    initial["settings"] = settings_state["selected"]
-    adb.run("shell", "input", "keyevent", "BACK", check=False)
+    initial = capture_modes(adb, ui)
     metadata["initialState"] = initial
 
     if args.smoke:
@@ -478,8 +530,7 @@ def main() -> int:
     restoration_errors: list[str] = []
     try:
         show_slate(adb, 0, total, "PALMA NEXT-PHASE", "CAMERA SUITE STARTING | DO NOT TOUCH DEVICE", 5_000)
-        launch_automation(adb, "camera-sync", "camera-sync", ["--el", "blackMs", "1000", "--el", "whiteMs", "1000"])
-        wait_for_log(adb, "AUTOMATION_END hostRunId=camera-sync", 15)
+        sync_camera(adb)
         index = 1
         for block, order in enumerate(MODE_ORDERS, 1):
             for order_index, mode in enumerate(order, 1):
@@ -503,15 +554,7 @@ def main() -> int:
         show_slate(adb, total + 1, total, "PALMA NEXT-PHASE", f"CAMERA SUITE COMPLETE | RUNS {len(records)} | PHYSICAL RESULTS PENDING", 10_000)
     finally:
         adb.run("shell", "am", "force-stop", PACKAGE, check=False)
-        try:
-            adb.run("shell", "am", "start", "-W", "-n", LAUNCHER)
-            ui.select_mode(initial["launcher"] or "Regal", "restore-launcher")
-            adb.run("shell", "input", "keyevent", "BACK", check=False)
-            adb.run("shell", "am", "start", "-W", "-n", SETTINGS)
-            ui.select_mode(initial["settings"] or "HD", "restore-settings")
-            adb.run("shell", "input", "keyevent", "BACK", check=False)
-        except Exception as error:
-            restoration_errors.append(str(error))
+        restoration_errors.extend(restore_modes(adb, ui, initial))
         collector.terminate()
         try:
             collector.wait(timeout=5)
@@ -526,7 +569,7 @@ def main() -> int:
         metadata["endedAt"] = now()
         metadata["restorationErrors"] = restoration_errors
         write_manifests(output_dir, records, metadata)
-    return 1 if restoration_errors else 0
+    return 1 if restoration_errors or any(record.get("errors") for record in records) else 0
 
 
 if __name__ == "__main__":

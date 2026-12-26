@@ -16,6 +16,8 @@ import time
 from pathlib import Path
 from typing import Iterable
 
+from palma_evidence import overlay_evidence
+
 
 PACKAGE = "dev.palma.screenscrub"
 COMPONENT = f"{PACKAGE}/.AutomationAlias"
@@ -126,7 +128,7 @@ def resolve_adb(explicit: str | None) -> Path:
         candidates.append(Path(explicit))
     android_home = os.environ.get("ANDROID_HOME")
     if android_home:
-        candidates.append(Path(android_home) / "platform-tools" / "adb.exe")
+        candidates.append(Path(android_home) / "platform-tools" / ("adb.exe" if os.name == "nt" else "adb"))
     path_adb = shutil.which("adb")
     if path_adb:
         candidates.append(Path(path_adb))
@@ -508,7 +510,9 @@ def parse_run(spec: RunSpec, host_run_id: str, raw: str, duration_s: float, time
         and call_begin_index is not None
         and any(call_begin_index < index < global_wait_begin_index for index in sdm_indexes)
     )
+    evidence = overlay_evidence(raw, host_run_id, spec) if spec.experiment == "overlay-scrub" else {}
     return {
+        **evidence,
         "visualVerification": "NO VISUAL VERIFICATION PERFORMED",
         "hostRunId": host_run_id,
         "label": spec.label,
@@ -553,9 +557,11 @@ def parse_run(spec: RunSpec, host_run_id: str, raw: str, duration_s: float, time
 
 def run_one(adb: Adb, spec: RunSpec, index: int, output_dir: Path) -> dict:
     host_run_id = f"r{index:03d}-{spec.label}"[:80]
-    adb.run("logcat", "-b", "all", "-c", check=False)
-    adb.run("shell", "am", "force-stop", PACKAGE, check=False)
+    adb.run("logcat", "-b", "all", "-c")
+    adb.run("shell", "am", "force-stop", PACKAGE)
+    marker_start = time.monotonic()
     adb.run("shell", "log", "-t", "PalmaHostMarker", f"AUTOMATION_HOST_BEGIN_{host_run_id}")
+    marker_end = time.monotonic()
     command = [
         "shell", "am", "start", "-W", "-n", COMPONENT, "-a", ACTION,
         "--es", "experiment", spec.experiment,
@@ -606,11 +612,11 @@ def run_one(adb: Adb, spec: RunSpec, index: int, output_dir: Path) -> dict:
     timed_out = True
     while time.monotonic() < deadline:
         raw = adb.run("logcat", "-b", "all", "-d", "-v", "threadtime", check=False, timeout=30)
-        if f"AUTOMATION_END hostRunId={host_run_id}" in raw:
+        if f"AUTOMATION_END hostRunId={host_run_id} " in raw:
             timed_out = False
             break
         time.sleep(0.25)
-    adb.run("shell", "log", "-t", "PalmaHostMarker", f"AUTOMATION_HOST_END_{host_run_id}", check=False)
+    adb.run("shell", "log", "-t", "PalmaHostMarker", f"AUTOMATION_HOST_END_{host_run_id}")
     raw = adb.run("logcat", "-b", "all", "-d", "-v", "threadtime", check=False, timeout=30)
     run_slice = slice_run(raw, host_run_id)
     duration = time.monotonic() - started
@@ -619,6 +625,10 @@ def run_one(adb: Adb, spec: RunSpec, index: int, output_dir: Path) -> dict:
     (output_dir / f"{stem}-raw-logcat.txt").write_text(raw, encoding="utf-8")
     (output_dir / f"{stem}-filtered.txt").write_text("\n".join(filtered_lines(run_slice)) + "\n", encoding="utf-8")
     record = parse_run(spec, host_run_id, raw, duration, timed_out)
+    record["hostMarkerMonotonic"] = (marker_start + marker_end) / 2
+    record["markerRoundTripSeconds"] = round(marker_end - marker_start, 3)
+    if spec.experiment == "overlay-scrub" and record["markerRoundTripSeconds"] > 1:
+        record["validationErrors"].append("unreliable host marker alignment")
     (output_dir / f"{stem}.json").write_text(json.dumps(record, indent=2), encoding="utf-8")
     return record
 
@@ -738,7 +748,7 @@ def main() -> int:
 
     capture_state(adb, output_dir, "after")
     (output_dir / "summary.md").write_text(markdown_report(records, metadata), encoding="utf-8")
-    failures = [record for record in records if record["timedOut"] or record["fatalOrAnr"]]
+    failures = [record for record in records if record["timedOut"] or record["fatalOrAnr"] or record.get("validationErrors")]
     print(f"Completed {len(records)} runs; failures={len(failures)}; output={output_dir}")
     return 1 if failures else 0
 

@@ -9,7 +9,9 @@ import json
 import time
 from pathlib import Path
 
-from palma_epd_test import Adb, connected_serials, resolve_adb
+from palma_camera_suite import verified_apk
+from palma_epd_test import Adb, RunSpec, connected_serials, remote_shell_quote, resolve_adb
+from palma_evidence import overlay_evidence
 from palma_next_phase_suite import ACTION, COMPONENT, PACKAGE, wait_for_log
 
 
@@ -111,7 +113,7 @@ def candidate_by_id(state: dict, candidate_id: str) -> dict:
 
 
 def pause_app(adb: Adb, pid: str) -> None:
-    result = adb.run("shell", "run-as", PACKAGE, "kill", "-STOP", pid, check=False).strip()
+    result = adb.run("shell", "run-as", PACKAGE, "kill", "-STOP", pid).strip()
     if result:
         raise RuntimeError(f"failed to hold final white state: {result}")
 
@@ -120,7 +122,7 @@ def resume_and_stop(adb: Adb, pid: str | None) -> None:
     if pid:
         adb.run("shell", "run-as", PACKAGE, "kill", "-CONT", pid, check=False)
         time.sleep(0.2)
-    adb.run("shell", "am", "force-stop", PACKAGE, check=False)
+    adb.run("shell", "am", "force-stop", PACKAGE)
 
 
 def run_next(args: argparse.Namespace, output_dir: Path, state: dict) -> int:
@@ -131,9 +133,14 @@ def run_next(args: argparse.Namespace, output_dir: Path, state: dict) -> int:
     if candidate is None:
         print("VISUAL_PRESCREEN complete: every candidate has a classification")
         return 0
+    if any((output_dir / "runs").glob(candidate["id"] + "-*.txt")):
+        raise RuntimeError("previous attempt exists; preserve it and prepare a fresh prescreen")
     adb = resolve_device(args)
-    adb.run("shell", "am", "force-stop", PACKAGE, check=False)
-    adb.run("logcat", "-b", "all", "-c", check=False)
+    digest = verified_apk(adb)
+    if state.setdefault("apkSha256", digest) != digest or state.setdefault("serial", adb.serial) != adb.serial:
+        raise RuntimeError("prescreen build or device changed")
+    adb.run("shell", "am", "force-stop", PACKAGE)
+    adb.run("logcat", "-b", "all", "-c")
     host_run_id = f"prescreen-{candidate['id']}"
     command = [
         "shell", "am", "start", "-W", "-n", COMPONENT, "-a", ACTION,
@@ -152,9 +159,9 @@ def run_next(args: argparse.Namespace, output_dir: Path, state: dict) -> int:
         "--ez", "cameraMode", "true",
         "--ei", "cameraIndex", str(state["candidates"].index(candidate) + 1),
         "--ei", "cameraTotal", str(len(state["candidates"])),
-        "--es", "cameraProfile", "VISUAL PRESCREEN - NOT CAMERA VALIDATION",
-        "--es", "cameraTitle", candidate["label"],
-        "--es", "cameraDetail", "CLASSIFY FINAL WHITE: CLEAN / RESIDUAL / UNCERTAIN",
+        "--es", "cameraProfile", remote_shell_quote("VISUAL PRESCREEN - NOT CAMERA VALIDATION"),
+        "--es", "cameraTitle", remote_shell_quote(candidate["label"]),
+        "--es", "cameraDetail", remote_shell_quote("CLASSIFY FINAL WHITE: CLEAN / RESIDUAL / UNCERTAIN"),
         "--el", "cameraSlateMs", "800",
         "--el", "cameraPreconditionMs", "600",
         "--el", "cameraBaselineMs", "800",
@@ -162,17 +169,31 @@ def run_next(args: argparse.Namespace, output_dir: Path, state: dict) -> int:
     launch = adb.run(*command, check=False, timeout=30)
     wait_for_log(adb, "QUIET_HOLD_BEGIN", 40)
     pid = adb.run("shell", "pidof", PACKAGE, check=False).strip()
-    if not pid:
+    if not pid.isdecimal():
         raise RuntimeError("test app exited before the final white state could be held")
-    pause_app(adb, pid)
-    raw = adb.run("logcat", "-b", "all", "-d", "-v", "threadtime", check=False)
-    candidate_dir = output_dir / "runs"
-    candidate_dir.mkdir(parents=True, exist_ok=True)
-    (candidate_dir / f"{candidate['id']}-launch.txt").write_text(launch, encoding="utf-8")
-    (candidate_dir / f"{candidate['id']}-logcat.txt").write_text(raw, encoding="utf-8")
-    candidate["attemptedAt"] = now()
-    state["active"] = {"id": candidate["id"], "pid": pid, "heldAt": now(), "state": "FINAL_WHITE_HELD"}
-    save_state(output_dir / "VISUAL_PRESCREEN_STATE.json", state)
+    spec = RunSpec("overlay-scrub", candidate["id"], camera_mode=True, bands=candidate["bands"],
+                   black_ms=candidate["phaseMs"], white_ms=candidate["phaseMs"],
+                   camera_index=state["candidates"].index(candidate) + 1, camera_total=len(state["candidates"]),
+                   camera_profile="VISUAL PRESCREEN - NOT CAMERA VALIDATION", camera_slate_ms=800,
+                   quiet_ms=QUIET_HOLD_MS, duplicates=candidate["duplicates"],
+                   bottom_to_top=candidate["reverse"], overlay_presentation=candidate["presentation"])
+    try:
+        pause_app(adb, pid)
+        raw = adb.run("logcat", "-b", "all", "-d", "-v", "threadtime")
+        candidate_dir = output_dir / "runs"
+        candidate_dir.mkdir(parents=True, exist_ok=True)
+        (candidate_dir / f"{candidate['id']}-launch.txt").write_text(launch, encoding="utf-8")
+        (candidate_dir / f"{candidate['id']}-logcat.txt").write_text(raw, encoding="utf-8")
+        evidence = overlay_evidence(raw, host_run_id, spec, paused=True)
+        if evidence["validationErrors"]:
+            raise RuntimeError(f"unscorable prescreen: {evidence['validationErrors']}")
+        candidate.update(evidence)
+        candidate["attemptedAt"] = now()
+        state["active"] = {"id": candidate["id"], "pid": pid, "heldAt": now(), "state": "FINAL_WHITE_HELD"}
+        save_state(output_dir / "VISUAL_PRESCREEN_STATE.json", state)
+    except BaseException:
+        resume_and_stop(adb, pid)
+        raise
     print(f"AWAITING_CLASSIFICATION id={candidate['id']} label={candidate['label']} pid={pid}")
     return 0
 
@@ -185,6 +206,8 @@ def classify(args: argparse.Namespace, output_dir: Path, state: dict) -> int:
     if not active:
         raise RuntimeError("no prescreen candidate is awaiting classification")
     adb = resolve_device(args)
+    if state.get("serial") != adb.serial or adb.run("shell", "pidof", PACKAGE).strip() != active.get("pid"):
+        raise RuntimeError("prescreen device or process changed; do not classify this hold")
     resume_and_stop(adb, active.get("pid"))
     candidate = candidate_by_id(state, active["id"])
     candidate["classification"] = classification
@@ -213,8 +236,8 @@ def main() -> int:
     state_path = output_dir / "VISUAL_PRESCREEN_STATE.json"
     state = load_state(state_path)
     if args.command == "prepare":
-        if state_path.exists():
-            raise RuntimeError("VISUAL_PRESCREEN state already exists; refusing to reset classifications")
+        if output_dir.exists() and any(output_dir.iterdir()):
+            raise RuntimeError("use an empty directory for a new prescreen")
         save_state(state_path, state)
         return 0
     if args.command == "run-next":

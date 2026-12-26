@@ -24,6 +24,11 @@ data class ScrubConfig(
         duplicateSubmissions = duplicateSubmissions.coerceIn(1, 4),
     )
 
+    internal fun forAutomation(experiment: String, requestedQuietMs: Long): ScrubConfig =
+        if (experiment == "overlay-seed-hold") {
+            copy(diagnosticQuietHoldMs = requestedQuietMs.coerceIn(0L, 40_000L))
+        } else this
+
     fun summary(): String = "${bandCount} bands; black ${blackDwellMs} ms; white ${whiteDwellMs} ms; " +
         "safety ${safetyDelayMs} ms; settle ${finalSettleMs} ms; quiet ${diagnosticQuietHoldMs} ms; " +
         "repeats $repeatCount; duplicates $duplicateSubmissions; " +

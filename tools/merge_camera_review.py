@@ -17,6 +17,8 @@ def status(record: dict) -> str:
         return "CRASH_OR_ANR"
     if record.get("automationRejected"):
         return "SKIPPED_OR_UNAVAILABLE"
+    if record.get("validationErrors"):
+        return "INVALID"
     return "COMPLETED"
 
 
@@ -57,7 +59,9 @@ def main() -> int:
         for record in manifest
     }
     expected = set(range(1, len(manifest) + 1))
-    if set(manifest_by_run) != expected or set(visual_by_run) != expected:
+    if len(visual_by_run) != len(review["runs"]):
+        raise RuntimeError("duplicate visual review keys")
+    if not expected or set(manifest_by_run) != expected or set(visual_by_run) != expected:
         raise RuntimeError(
             f"run-key mismatch: manifest={sorted(manifest_by_run)} visual={sorted(visual_by_run)}"
         )
