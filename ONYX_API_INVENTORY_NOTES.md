@@ -8,32 +8,12 @@ The inventory below the build instructions used the cached public `com.onyx.andr
 
 Optional fallback tested 2026-12-13 at `f8e308b` when the SDK was absent from Gradle's cache. Build the [normal variant](VALIDATION.md) first to cache the other dependencies. Obtain a trusted, authorized copy of `onyxsdk-device-1.3.5.aar` privately. The archive used here had SHA-256 `6E57DAB76F679512329F9DBB0985BBA406418F18D272AD00D1CFAC98E6BBE0F4`. This identifies the comparison file, not independent vendor authentication. Do not commit it.
 
-Set `PALMA_SDK_DIR` to the absolute directory containing the AAR. Create a local `outputs/` directory if absent. Save this Groovy init script as `outputs/boox-local.gradle` there, outside tracked source. Review it before running. It restricts the override to the SDK module. A flat directory alone made Gradle look for a JAR. The explicit artifact type selects the AAR.
-
-```groovy
-settingsEvaluated { settings ->
-    def localSdk = System.getenv("PALMA_SDK_DIR")
-    if (!localSdk) throw new GradleException("Set PALMA_SDK_DIR to the verified AAR directory")
-    settings.dependencyResolutionManagement.repositories.exclusiveContent {
-        forRepository { settings.dependencyResolutionManagement.repositories.flatDir { dirs localSdk } }
-        filter { includeModule("com.onyx.android.sdk", "onyxsdk-device") }
-    }
-}
-gradle.beforeProject { project ->
-    project.configurations.configureEach {
-        dependencies.withType(ExternalModuleDependency).configureEach { dep ->
-            if (dep.group == "com.onyx.android.sdk" && dep.name == "onyxsdk-device") {
-                dep.artifact { type = "aar"; extension = "aar" }
-            }
-        }
-    }
-}
-```
+Set `PALMA_SDK_DIR` to the absolute directory containing the AAR. Review the [opt-in Gradle init script](tools/boox-local.gradle). It restricts the override to the SDK module. A flat directory alone made Gradle look for a JAR. The explicit artifact type selects the AAR.
 
 From the repository root in PowerShell:
 
 ```powershell
-.\gradlew.bat --offline --no-daemon --console=plain -I outputs/boox-local.gradle assembleDebug -PincludeBooxSdk=true
+.\gradlew.bat --offline --no-daemon --console=plain -I tools/boox-local.gradle assembleDebug -PincludeBooxSdk=true
 ```
 
 On Unix substitute `sh ./gradlew` for `.\gradlew.bat`. This tests the local binary only. A flat directory provides no Maven dependency metadata. Do not assume equivalent resolution for another version. Omit both the init script and SDK property to return to the normal build. Check the new APK before use.

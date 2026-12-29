@@ -50,21 +50,38 @@ def contrast(sample, corners):
             "topToBottom": strips, "median": round(statistics.median(strips), 3), "maximum": max(strips)}
 
 
+def frame_texture(sample):
+    rows = [[sample((116 + 5 * column, 160 + 4 * row)) for column in range(56)]
+            for row in range(144)]
+    brightness = sum(sum(row) for row in rows)
+    edges = sum(abs(left - right) for row in rows for left, right in zip(row, row[1:]))
+    return {"meanGreen": round(brightness / (144 * 56), 2),
+            "meanAbsDeltaX5": round(edges / (144 * 55), 3)}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("image", type=Path, help="decoded orientation, uncropped, requires Pillow")
-    parser.add_argument("--corners", type=int, nargs=8, required=True, metavar="PX",
-                        help="x y pairs bounding content clockwise from top left, excluding system bars")
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--corners", type=int, nargs=8, metavar="PX",
+                      help="x y pairs bounding content clockwise from top left, excluding system bars")
+    mode.add_argument("--frame-texture", action="store_true",
+                      help="replay the historical fixed grid on a 512 x 910 corrective video frame")
     args = parser.parse_args()
     from PIL import Image
 
-    points = list(zip(args.corners[::2], args.corners[1::2]))
     with Image.open(args.image) as photo:
-        if any(not (0 <= col < photo.width and 0 <= row < photo.height) for col, row in points):
-            parser.error("corner outside image")
-        plane = photo.convert("RGB").getchannel("G")
-        result = contrast(plane.getpixel, points)
-    print(json.dumps({"corners": points, **result}, indent=2))
+        if args.frame_texture:
+            if photo.size != (512, 910):
+                parser.error("frame texture requires an original 512 x 910 frame")
+            result = frame_texture(photo.convert("RGB").getchannel("G").getpixel)
+        else:
+            points = list(zip(args.corners[::2], args.corners[1::2]))
+            if any(not (0 <= col < photo.width and 0 <= row < photo.height) for col, row in points):
+                parser.error("corner outside image")
+            plane = photo.convert("RGB").getchannel("G")
+            result = {"corners": points, **contrast(plane.getpixel, points)}
+    print(json.dumps(result, indent=2))
 
 
 if __name__ == "__main__":

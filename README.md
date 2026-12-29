@@ -18,7 +18,7 @@ Progressive is the fresh-install default. The [camera evidence](docs/FIELD_NOTES
 
 ## Start contributing
 
-Read the [shared project guide](AGENTS.md), then [check the current baseline and open work](IMPLEMENTATION_STATUS.md). Pick just the reference you need.
+Read the [shared project guide](AGENTS.md), then [check the baseline and next steps](IMPLEMENTATION_STATUS.md). For a handoff, use the [experiment and artifact index](docs/EXPERIMENTS.md) to locate samples, private evidence and superseded tools. No Palma? Start with [host checks](VALIDATION.md#host-checks-and-acceptance).
 
 | Task | Start here |
 | --- | --- |

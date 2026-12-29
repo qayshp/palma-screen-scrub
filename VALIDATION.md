@@ -30,13 +30,15 @@ Expect package `dev.palma.screenscrub`, API 26/35 minimum/target and overlay per
 
 ## Checker stills
 
-Optional, offline: use Python 3.12 and Pillow (tested with 13.0.0, not needed for other checks). Give [checker_contrast.py](tools/checker_contrast.py) a single privately held still of the app's ten-column checker test, not a screenshot. Example for the archived run 12 image only, in its decoded 512 × 910 orientation:
+Optional, offline: use Python 3.12 and Pillow (tested with 13.0.0, not needed for unit tests or log replay). Give [checker_contrast.py](tools/checker_contrast.py) a single privately held still of the app's ten-column checker test, not a screenshot. Example for the archived run 12 image only, in its decoded 512 × 910 orientation:
 
 ```sh
 python -B tools/checker_contrast.py PRIVATE/run12.jpg --corners 68 99 433 101 442 789 51 787
 ```
 
 Mark the four corners of the **app content** clockwise, beginning top left. Exclude system UI. A projective mapping samples columns 2–9 at three heights in each strip, with a three-pixel sample median per cell. Alternating second differences suppress linear brightness gradients. Values are the magnitude of the average signed difference divided by two, then the median of the three heights. Compare [strip readings](docs/FIELD_NOTES.md#five-recovered-august-19-stills) with no-clean and paced controls. Verify the seed, scale and exposure visually. This is a diagnostic comparison, not a calibrated classifier.
+
+For the **separate** fixed-grid measurement in the [corrective video review](docs/FIELD_NOTES.md#offline-reanalysis), run `python -B tools/checker_contrast.py PRIVATE/frame-135.png --frame-texture` on an original 512 × 910 decoded PNG. This replaces the local Windows sampler. It reports mean green and mean absolute horizontal change over five pixels, not registered checker contrast. Compare only within the same framing. See also [system log replay](docs/EXPERIMENTS.md#replay-system-controls).
 
 ## Repair snapshots
 
@@ -51,6 +53,14 @@ python -B tools/palma_snapshot.py --compare PRIVATE/before.json PRIVATE/after.js
 Use `--getprop FILE` or `--log FILE` for individual archived files. Compare only snapshot JSON files. Values are compared literally. Missing fields mean **unknown**, not unchanged; sensor fields use their named sources, not measured panel temperature. Raw kernel values and displayed magnitudes are separate. Check all text for private data before sharing.
 
 **Optional, after permission and the untouched baseline only:** `python -B tools/palma_snapshot.py --serial SERIAL --output PRIVATE/current.json` reads selected properties, size, service names, package versions, installed base APK hash if accessible, thermal HAL status and battery reading. Add only observed `--firmware`, `--epd`, `--vcom` values. It does not install, modify settings, simulate input, clear logs, read device logcat or access protected nodes. Compare with the same `--compare` command using the new file and a fresh output name. Record actual refresh choices separately. Do not use the camera runners to collect a passive baseline.
+
+## 2026-12-29 UTC · pause check against ce24793
+
+Windows, unchanged Android source at [ce24793](https://github.com/qayshp/palma-screen-scrub/commit/ce247931df0cafde2cc18cfe1eadf54d4a5c3187), plus the handoff tools in this change. In a separate source copy with cached dependencies, ran `assembleDebug testDebugUnitTest lintDebug` offline, first normally and then with the [local 1.3.5 AAR](ONYX_API_INVENTORY_NOTES.md#offline-build-with-a-local-aar). Both APKs matched the Dec 26 **fresh copy** hashes below. Per variant: five JVM tests passed, lint reported 0 errors and 21 warnings, and package inspection confirmed 0.5.1 (7), API 26/35 and only the overlay permission requested. No installation, device experiment, Unix build, online SDK resolution or release.
+
+Python 3.12: 27 host tests passed; checked all 12 CLI help screens and generated the three [host-only plans](CAMERA_PRESETS.md#host-only-checks) with 6/16/10 entries. The [system-control replay](docs/EXPERIMENTS.md#replay-system-controls) reproduced three UI taps, one key action and three mode transitions from archived logs, including marker fields and change counts. Pillow 13.0.0 reproduced both Windows sampler values at the recorded precision for all 30 corrective PNGs. These are reanalyses of historical evidence, not new trials.
+
+A fresh read-only reviewer independently ran the 27 tests and checked the relative links. The reviewer identified a [T2 coverage gap](CAMERA_PRESETS.md#known-validity-traps). Reproduced on the host: the fixture `parse(trace("t2"), "t2")` reports observed T2 without errors despite sequential bands. Do not treat that result as a timing test. The original comprehensive recording remains unavailable.
 
 ## 2026-12-26 UTC · changes based on 76b6452
 

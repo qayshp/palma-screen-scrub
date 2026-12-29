@@ -1,0 +1,17 @@
+settingsEvaluated { settings ->
+    def localSdk = System.getenv("PALMA_SDK_DIR")
+    if (!localSdk) throw new GradleException("Set PALMA_SDK_DIR to the verified AAR directory")
+    settings.dependencyResolutionManagement.repositories.exclusiveContent {
+        forRepository { settings.dependencyResolutionManagement.repositories.flatDir { dirs localSdk } }
+        filter { includeModule("com.onyx.android.sdk", "onyxsdk-device") }
+    }
+}
+gradle.beforeProject { project ->
+    project.configurations.configureEach {
+        dependencies.withType(ExternalModuleDependency).configureEach { dep ->
+            if (dep.group == "com.onyx.android.sdk" && dep.name == "onyxsdk-device") {
+                dep.artifact { type = "aar"; extension = "aar" }
+            }
+        }
+    }
+}

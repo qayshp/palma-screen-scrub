@@ -36,7 +36,7 @@ This directly explains the observed package difference: ordinary user apps such 
 - Per-app/component structures: `EACAppConfig`, `EACRefreshConfig`
 - Validation action: `ValidateAppConfigAction`
 
-No ordinary Android SettingsProvider value changed during the bounded Speed/Regal comparisons. The relevant state is therefore in BOOX's private optimization framework/profile layer, not a normal `settings get` key.
+No ordinary Android SettingsProvider value changed in the [three bounded transitions](docs/EXPERIMENTS.md#replay-system-controls). That is consistent with a separate BOOX profile layer, but the observed snapshots do not establish where the selection is stored.
 
 ## Confidence and unanswered details
 
@@ -47,4 +47,4 @@ No ordinary Android SettingsProvider value changed during the bounded Speed/Rega
 
 Ordinary app runtime result: `isServiceReady=true`; `allowUseRegalMode()` returned `false` for all three queried packages; `getAllowUseRegalModePkgSet()` was hidden as `NoSuchMethodException`. This is consistent with the helper being separate from the SystemUI list formula and confirms it must not be used as the app's “Regal visible” test.
 
-No profile was added, removed, or modified during this analysis.
+The policy inspection did not edit profile lists. The separate [UI transition captures](docs/EXPERIMENTS.md#replay-system-controls) did change selected modes and checked their restoration.

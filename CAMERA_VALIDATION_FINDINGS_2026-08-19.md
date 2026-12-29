@@ -3,7 +3,7 @@
 ## Evidence set
 
 - Private comprehensive recording (~403.17 s), 33 entries with one camera setup and firmware. No controlled panel-temperature measurement.
-- For the host manifest, original video, camera review and joined records see [evidence access](AGENTS.md#evidence-and-privacy) and [how to join a review](CAMERA_SUITE.md#joining-a-review).
+- The original video was unavailable for fresh scoring at the December 2026 review. The [33-run review and five recovered stills](docs/FIELD_NOTES.md#offline-reanalysis) are not a replacement for the continuous recording. For the manifest, review and joined records see [evidence access](AGENTS.md#evidence-and-privacy) and [how to join a review](CAMERA_SUITE.md#joining-a-review).
 - App version: `0.3.1`; installed APK SHA-256 `6489A6469B74CF242026019B5738C5F23AF5CB3B3E051E9491B20D7C4F13DFD8`.
 
 The camera review is physical-panel evidence. SurfaceFlinger/SDM logs establish software submission but not pigment completion.
