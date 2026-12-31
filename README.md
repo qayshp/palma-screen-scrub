@@ -4,6 +4,14 @@ A Kotlin Android utility for persistent ghosting on the first-generation BOOX Pa
 
 On the original test unit, ghosting survived BOOX Full Refresh in blank areas but cleared where black text scrolled. Paced bands reproduced that effect. The owner later reported that Full Refresh worked after repair. See [current status and next steps](IMPLEMENTATION_STATUS.md) before generalizing those results to another Palma.
 
+## Source snapshot
+
+The [published snapshot of `1ebc87f`](https://github.com/qayshp/palma-screen-scrub/releases/tag/source-snapshot-2026-12-29-1ebc87f) contains source code, tests and documentation. **This is not an app release. There is no installable APK.**
+
+[Download the handoff ZIP](https://github.com/qayshp/palma-screen-scrub/releases/download/source-snapshot-2026-12-29-1ebc87f/PalmaScreenScrub-handoff-2026-12-29.zip) · [SHA-256 checksum](https://github.com/qayshp/palma-screen-scrub/releases/download/source-snapshot-2026-12-29-1ebc87f/PalmaScreenScrub-handoff-2026-12-29.zip.sha256) · [Verify the download](VALIDATION.md#verify-the-source-snapshot)
+
+The checksum is for the named handoff ZIP, not GitHub’s automatic “Source code” downloads. To run the app, build it from source.
+
 ## Build and use
 
 From the repository root with JDK 17 and Android SDK Platform 35 and Build Tools 35.0.0 installed, run `.\gradlew.bat assembleDebug` in PowerShell or `sh ./gradlew assembleDebug` on macOS or Linux. The normal build needs no BOOX SDK. See [setup, installation and checks](VALIDATION.md) for environment variables, the APK path, optional BOOX diagnostics and host-only checks.
@@ -30,4 +38,4 @@ Read the [shared project guide](AGENTS.md), then [check the baseline and next st
 | Trace full refresh or per-app modes | [Display pipeline](DOWNSTREAM_PIPELINE_FINDINGS_2026-08-19.md) · [Submission ordering](STATIC_ORDERING_FINDINGS_2026-08-19.md) · [Regal visibility](REGAL_PACKAGE_POLICY_FINDINGS.md) · [UI route](REGAL_USERSPACE_PATH.md) |
 | Interpret revisions or locate private evidence | [Reconstructed history](docs/PROJECT_HISTORY.md) · [Evidence handling](AGENTS.md#evidence-and-privacy) |
 
-The repository contains source and reviewed notes. Build locally or check [GitHub Releases](https://github.com/qayshp/palma-screen-scrub/releases) for published artifacts. Historical APKs and unredacted test data are kept outside version control.
+Historical APKs and unredacted test data are kept outside version control.

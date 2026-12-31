@@ -42,6 +42,10 @@ The private predecessors below matched their archived copies. Times are the orig
 | UI refresh and button comparison | `boox_ui_refresh_matrix.py` 04:02:53 | `analyze_boox_ui_refresh_matrix.py` 04:11:36 |
 | Mode transitions | `capture_boox_mode_state_diff.py` 07:18:24 | `analyze_boox_mode_state_diff.py` 07:22:14 |
 
+## Published source snapshot
+
+On 2026-12-31 UTC, the [source-only prerelease](https://github.com/qayshp/palma-screen-scrub/releases/tag/source-snapshot-2026-12-29-1ebc87f) tagged [`1ebc87f`](https://github.com/qayshp/palma-screen-scrub/commit/1ebc87fcda62b2dea12692869de03fe9ac7f70a7), which adds the provenance note above to `f0a76dd`. The December 29 date in the ZIP filename identifies the handoff, not the publication date. The [handoff ZIP and checksum](../README.md#source-snapshot) preserve that revision, not an APK or a new app version.
+
 ## Build lineage
 
 The private August 19 archive notes distinguish 0.2.0 (before direct Binder tests), 0.3.0 (global GC and wait diagnostics) and 0.3.1 (added the [ordered global experiment](../STATIC_ORDERING_FINDINGS_2026-08-19.md)). The 0.4.0 trials compared overlay candidates. The 0.5.0 selector separated production from diagnostic settings. The 0.5.1 routing change addressed ambiguous package launches. These version numbers refer to local test builds, not GitHub releases.

@@ -2,6 +2,8 @@
 
 Start at [status](../IMPLEMENTATION_STATUS.md) for current work. This index maps historical inputs to the smallest useful reproduction. The August tests predate Git; use [APK identities](FIELD_NOTES.md#pre-git-apk-identities), not the nearest commit date. None of the recorded software events establishes a physical refresh.
 
+The [public source snapshot and checksum](../README.md#source-snapshot) preserve the tools and synthetic tests at `1ebc87f`, not the private captures or an installable app.
+
 ## What to keep and where
 
 | Question | Portable record or tool | What stays private or external |

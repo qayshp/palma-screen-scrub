@@ -2,7 +2,7 @@
 
 ## Establish the baseline
 
-Start on `main`. Check your actual checkout, uncommitted work and refs before relying on this snapshot. The last command requires network access to the project remote.
+For development, start on `main` and check your actual checkout, uncommitted work and refs. The last command requires network access to the project remote. If you downloaded the [source snapshot](README.md#source-snapshot), [verify the ZIP](VALIDATION.md#verify-the-source-snapshot) instead. It has no Git history.
 
 ```sh
 git status --short --branch
@@ -14,7 +14,9 @@ git status --short --ignored
 git ls-remote --symref origin HEAD 'refs/heads/*' 'refs/tags/*' 'refs/pull/*/head'
 ```
 
-**Paused · 2026-12-29 UTC.** Local and GitHub `main` agreed at [ce24793](https://github.com/qayshp/palma-screen-scrub/commit/ce247931df0cafde2cc18cfe1eadf54d4a5c3187) before this handoff. That is the Dec 26 camera fix, not the August installation. No other project heads, tags, stashes, open issues/PRs, releases, deployments or Actions runs were found. A separate validation clone at `f8e308b` was an ancestor, not a feature branch. The [artifact index](docs/EXPERIMENTS.md) accounts for the loose experiments. Check [branches](https://github.com/qayshp/palma-screen-scrub/branches), [issues](https://github.com/qayshp/palma-screen-scrub/issues), [PRs](https://github.com/qayshp/palma-screen-scrub/pulls), [releases](https://github.com/qayshp/palma-screen-scrub/releases) and [Actions](https://github.com/qayshp/palma-screen-scrub/actions) for subsequent work. Earlier [reconstructed commits](docs/PROJECT_HISTORY.md) are incomplete milestones.
+**Paused · 2026-12-31 UTC.** The [GitHub prerelease](https://github.com/qayshp/palma-screen-scrub/releases/tag/source-snapshot-2026-12-29-1ebc87f) preserves [`1ebc87f`](https://github.com/qayshp/palma-screen-scrub/commit/1ebc87fcda62b2dea12692869de03fe9ac7f70a7) as a source snapshot, not an app release. No APK was published. The snapshot includes the handoff tools and provenance notes; the Android code is unchanged from the [Dec 26 camera fix](https://github.com/qayshp/palma-screen-scrub/commit/ce247931df0cafde2cc18cfe1eadf54d4a5c3187). Later changes on `main` are not part of that ZIP.
+
+At this checkpoint there were no other project branches, open issues or PRs, deployments or Actions runs. A separate validation clone at `f8e308b` was an ancestor, not a feature branch. The [artifact index](docs/EXPERIMENTS.md) accounts for the loose experiments. Check [branches](https://github.com/qayshp/palma-screen-scrub/branches), [issues](https://github.com/qayshp/palma-screen-scrub/issues), [PRs](https://github.com/qayshp/palma-screen-scrub/pulls), [releases](https://github.com/qayshp/palma-screen-scrub/releases) and [Actions](https://github.com/qayshp/palma-screen-scrub/actions) for subsequent work. Earlier [reconstructed commits](docs/PROJECT_HISTORY.md) are incomplete milestones.
 
 **Runtime.** This is a manually installed Android app, not a scheduled service. Launch aliases, explicit diagnostic requests and owner-configured Smart Button routing are the entry points. An optional enabled accessibility service can resume a pending action on connection; its event handler does nothing. No repository updater, scheduled job or hosted build was found. After repair the installed APK, button assignment and grants are unknown. With owner approval, inspect Android app and button settings and [resolve launch targets](ADB_LIVE_EXPERIMENTS.md) before changing anything. Compare the installed APK digest privately with the [archive](docs/FIELD_NOTES.md#pre-git-apk-identities); a version match alone is inconclusive.
 

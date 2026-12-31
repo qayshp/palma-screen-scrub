@@ -1,5 +1,26 @@
 # Build and verification
 
+## Verify the source snapshot
+
+Download [PalmaScreenScrub-handoff-2026-12-29.zip](https://github.com/qayshp/palma-screen-scrub/releases/download/source-snapshot-2026-12-29-1ebc87f/PalmaScreenScrub-handoff-2026-12-29.zip) and its [SHA-256 checksum](https://github.com/qayshp/palma-screen-scrub/releases/download/source-snapshot-2026-12-29-1ebc87f/PalmaScreenScrub-handoff-2026-12-29.zip.sha256) to the same directory. Keep both filenames unchanged. The [source-only prerelease](https://github.com/qayshp/palma-screen-scrub/releases/tag/source-snapshot-2026-12-29-1ebc87f) contains no APK. Its checksum does not apply to GitHub’s automatically generated ZIP or tarball.
+
+Run one of these checks in the download directory before extracting:
+
+**Linux or Git Bash** (expect `OK`):
+
+```sh
+sha256sum -c PalmaScreenScrub-handoff-2026-12-29.zip.sha256
+```
+
+**PowerShell** (expect `True`):
+
+```powershell
+$zip = 'PalmaScreenScrub-handoff-2026-12-29.zip'
+(Get-FileHash -Algorithm SHA256 $zip).Hash -eq ((Get-Content "$zip.sha256" -Raw) -split '\s+')[0]
+```
+
+If the check fails, stop and download the matching pair again. Otherwise, extract the ZIP and use the `PalmaScreenScrub` directory as the project root. The [host checks](#host-checks-and-acceptance) work without a Palma. Use a Git checkout for Git-specific checks.
+
 ## Local baseline
 
 Use the repository root, Git, JDK 17, Android SDK Platform 35 and Build Tools 35.0.0. Set `JAVA_HOME` to the JDK and `ANDROID_HOME` to the SDK root, or use an untracked `local.properties` with `sdk.dir` for the latter. Install SDK Platform-Tools and put its `platform-tools` directory on PATH for ADB work only. Android Studio is optional. The wrapper pins Gradle 8.10.2, [plugins](build.gradle.kts) pin AGP 8.7.3 and Kotlin 2.0.21. First use requires network access unless the distribution and dependencies are cached.
